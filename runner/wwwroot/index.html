@@ -1,33 +1,46 @@
 <!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>PoC – C# en el navegador</title>
+<html lang="es"><head><meta charset="utf-8"><title>Plataforma de código C# – Programación II</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
- body{font-family:system-ui,sans-serif;margin:0;display:grid;grid-template-columns:1fr 1fr;height:100vh}
- section{display:flex;flex-direction:column;padding:8px;min-height:0}
- #tabs button{padding:4px 10px;border:1px solid #888;background:#eee;cursor:pointer}
- #tabs button.on{background:#fff;font-weight:bold}
- textarea{flex:1;font:14px Consolas,monospace;tab-size:4;white-space:pre;resize:none}
- #out{flex:1;background:#111;color:#ddd;font:14px Consolas,monospace;padding:6px;overflow:auto;white-space:pre-wrap;margin:0}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,sans-serif;margin:0;display:grid;grid-template-columns:3fr 2fr;height:100vh;background:#1e1e1e;color:#ddd}
+ section{display:flex;flex-direction:column;padding:8px;min-height:0;min-width:0}
+ #bar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-bottom:4px}
+ .tab{display:flex;align-items:center;background:#2d2d2d;border:1px solid #444;border-bottom:none;padding:4px 4px 4px 10px;cursor:pointer;font-size:13px;border-radius:4px 4px 0 0}
+ .tab.on{background:#1e1e1e;border-color:#0e639c;color:#fff;font-weight:600}
+ .tab .x{margin-left:8px;border:none;background:none;color:#aaa;cursor:pointer;font-size:14px;padding:0 4px}
+ .tab .x:hover{color:#f66}
+ #add{background:#0e639c;color:#fff;border:none;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:14px;font-weight:700}
+ #newname{display:none;font:13px Consolas,monospace;padding:3px 6px;width:170px}
+ #newerr{color:#f77;font-size:12px;margin-left:6px}
+ #editor{flex:1;min-height:0;border:1px solid #444}
+ #actions{padding-top:6px;display:flex;gap:6px;align-items:center}
+ button.b{padding:6px 14px;border:none;border-radius:4px;cursor:pointer;color:#fff;background:#0e639c}
+ button.b:disabled{opacity:.5;cursor:default} #stop{background:#a1260d}
+ #status{font-size:12px;color:#999}
+ #out{flex:1;background:#111;color:#ddd;font:14px Consolas,monospace;padding:6px;overflow:auto;white-space:pre-wrap;margin:0;border:1px solid #444}
  #out .e{color:#f77} #out .i{color:#7cf}
- #tele{height:110px;overflow:auto;font:12px monospace;background:#fafafa;border:1px solid #ccc;margin-top:6px}
- #status{font-size:12px;color:#555}
+ #inrow{display:flex;gap:6px;align-items:center;padding-top:6px}
+ #stdin{flex:1;font:14px Consolas,monospace;padding:5px}
+ #tele{height:90px;overflow:auto;font:11px monospace;background:#151515;border:1px solid #333;margin-top:6px;color:#9a9}
 </style></head><body>
 <section>
- <div id="tabs"></div>
- <textarea id="ed" spellcheck="false"></textarea>
- <div><button id="run" disabled>▶ Ejecutar</button> <button id="stop">■ Detener</button> <span id="status">cargando runtime…</span></div>
+ <div id="bar"><span id="tabs" style="display:contents"></span><button id="add" title="Nuevo archivo">+</button>
+   <input id="newname" placeholder="NombreClase.cs" spellcheck="false" autocomplete="off"><span id="newerr"></span></div>
+ <div id="editor"></div>
+ <div id="actions"><button class="b" id="run" disabled>▶ Ejecutar</button><button class="b" id="stop">■ Detener</button><span id="status">cargando…</span></div>
 </section>
 <section>
  <pre id="out"></pre>
- <div><input id="stdin" style="width:80%" placeholder="entrada de consola (Enter)" disabled> <span id="isol"></span></div>
+ <div id="inrow"><input id="stdin" placeholder="Entrada de consola: escribe y pulsa Enter" disabled><span id="isol" style="font-size:11px;color:#888"></span></div>
  <div id="tele"></div>
 </section>
 <script>
-// Si la página no está aislada (hosting sin cabeceras), registrar el service worker y recargar una vez.
+// Si la página no está aislada (hosting sin cabeceras, p. ej. GitHub Pages), registrar el service worker y recargar una vez.
 if (!self.crossOriginIsolated && 'serviceWorker' in navigator && !sessionStorage.getItem('coi-reload')) {
-  navigator.serviceWorker.register('coi-sw.js').then(async (reg) => {
-    await navigator.serviceWorker.ready; sessionStorage.setItem('coi-reload', '1'); location.reload();
-  });
+  navigator.serviceWorker.register('coi-sw.js').then(async () => { await navigator.serviceWorker.ready; sessionStorage.setItem('coi-reload', '1'); location.reload(); });
 }
 </script>
+<script src="vendor/monaco/vs/loader.js"></script>
 <script type="module" src="main.js"></script>
 </body></html>

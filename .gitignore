@@ -1,2 +1,4 @@
 bin/
 obj/
+runner/Properties/
+tools/node_modules/
