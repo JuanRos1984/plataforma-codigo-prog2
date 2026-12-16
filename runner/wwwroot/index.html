@@ -28,7 +28,7 @@
  <div id="bar"><span id="tabs" style="display:contents"></span><button id="add" title="Nuevo archivo">+</button>
    <input id="newname" placeholder="NombreClase.cs" spellcheck="false" autocomplete="off"><span id="newerr"></span></div>
  <div id="editor"></div>
- <div id="actions"><button class="b" id="run" disabled>▶ Ejecutar</button><button class="b" id="stop">■ Detener</button><span id="status">cargando…</span></div>
+ <div id="actions"><button class="b" id="run" disabled>▶ Ejecutar</button><button class="b" id="stop" disabled>■ Detener</button><span id="status">cargando…</span> <span style="font-size:11px;color:#777">· Ctrl+Enter ejecuta</span></div>
 </section>
 <section>
  <pre id="out"></pre>
@@ -42,5 +42,5 @@ if (!self.crossOriginIsolated && 'serviceWorker' in navigator && !sessionStorage
 }
 </script>
 <script src="vendor/monaco/vs/loader.js"></script>
-<script type="module" src="main.js"></script>
+<script type="module" src="main.js?v=__V__"></script>
 </body></html>

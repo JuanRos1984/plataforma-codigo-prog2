@@ -37,6 +37,7 @@ host.addEventListener('beforeinput', (e) => {
 const K = monaco.KeyMod, C = monaco.KeyCode;
 editor.addCommand(K.CtrlCmd | C.KeyV, () => log('BLOQUEADO:atajo-pegar'));
 editor.addCommand(K.Shift | C.Insert, () => log('BLOQUEADO:atajo-pegar'));
+editor.addCommand(K.CtrlCmd | C.Enter, () => requestRun());   // Monaco usaría Ctrl+Enter para insertar una línea
 editor.onDidPaste(() => { log('PEGADO-DETECTADO', 'deshecho'); editor.trigger('plataforma', 'undo', null); });
 editor.onDidChangeModelContent((e) => {
   if (e.isUndoing || e.isRedoing) return;
@@ -87,32 +88,55 @@ $('newname').addEventListener('paste', (e) => { e.preventDefault(); log('BLOQUEA
 for (const [n, t] of Object.entries(STARTER)) addFile(n, t);
 show('Program.cs');
 
-// ---------- worker / consola ----------
+// ---------- worker / consola (con estados) ----------
+const V = new URL(import.meta.url).search;      // versión de despliegue, evita cachés viejas
 const out = $('out'); let worker, sab, flag, data;
+let state = 'loading';                          // loading | ready | busy
+let pendingRun = false;
 function print(text, cls = '') { const s = document.createElement('span'); s.className = cls; s.textContent = text; out.append(s); out.scrollTop = 1e9; }
+function setState(st, msg) {
+  state = st;
+  $('run').disabled = st === 'busy';            // durante la carga se puede pedir ejecutar: queda en cola
+  $('stop').disabled = st !== 'busy';
+  $('run').textContent = pendingRun ? '⏳ En cola…' : '▶ Ejecutar';
+  $('status').textContent = msg;
+}
 function start() {
-  $('run').disabled = true; $('status').textContent = 'cargando el entorno de ejecución…';
+  setState('loading', 'cargando el entorno de ejecución…');
+  $('stdin').disabled = true;
   sab = new SharedArrayBuffer(8 + 65536); flag = new Int32Array(sab, 0, 2); data = new Uint8Array(sab, 8);
-  worker = new Worker('worker.js', { type: 'module' });
+  worker = new Worker('worker.js' + V, { type: 'module' });
   worker.onmessage = (e) => {
     const m = e.data;
-    if (m.type === 'ready') { $('run').disabled = false; $('status').textContent = `listo · entorno ${m.bootMs} ms · ${m.refs} referencias`; }
+    if (m.type === 'ready') { setState('ready', `listo · entorno en ${(m.bootMs / 1000).toFixed(1)} s`); if (pendingRun) { pendingRun = false; doRun(); } }
     else if (m.type === 'out') print(m.text, m.err ? 'e' : '');
-    else if (m.type === 'needInput') { $('stdin').disabled = false; $('stdin').focus(); }
-    else if (m.type === 'compiled') { m.diagnostics.forEach((d) => print(d + '\n', 'e')); print(m.ok ? `— compilado en ${m.ms} ms —\n` : '— errores de compilación —\n', 'i'); if (!m.ok) $('run').disabled = false; }
-    else if (m.type === 'finished') { if (m.error) print(m.error + '\n', 'e'); print('— fin —\n', 'i'); $('run').disabled = false; $('stdin').disabled = true; }
-    else if (m.type === 'fatal') { print('FATAL: ' + m.error + '\n', 'e'); $('status').textContent = 'error fatal'; }
+    else if (m.type === 'needInput') { $('stdin').disabled = false; $('stdin').focus(); setState('busy', 'esperando tu entrada…'); }
+    else if (m.type === 'compiled') { m.diagnostics.forEach((d) => print(d + '\n', 'e')); print(m.ok ? `— compilado en ${m.ms} ms —\n` : '— errores de compilación —\n', 'i'); if (!m.ok) setState('ready', 'listo · corrige los errores y vuelve a ejecutar'); else setState('busy', 'ejecutando…'); }
+    else if (m.type === 'finished') { if (m.error) print(m.error + '\n', 'e'); print('— fin —\n', 'i'); $('stdin').disabled = true; setState('ready', 'listo · puedes ejecutar de nuevo'); }
+    else if (m.type === 'fatal') { print('FATAL: ' + m.error + '\n', 'e'); setState('ready', 'error interno; pulsa Detener o recarga'); $('stop').disabled = false; }
   };
   worker.postMessage({ type: 'init', sab });
 }
+function doRun() {
+  const files = [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
+  out.textContent = ''; $('stdin').value = ''; log('EJECUTAR', files.length + ' archivo(s)');
+  setState('busy', 'compilando…'); worker.postMessage({ type: 'run', files });
+}
+function requestRun() {
+  if (state === 'busy') return;
+  if (state === 'loading') { pendingRun = true; setState('loading', 'el entorno aún carga; se ejecutará al estar listo'); return; }
+  doRun();
+}
+function doStop() {
+  if (state !== 'busy') return;
+  worker.terminate(); pendingRun = false; print('\n— detenido por el usuario; reiniciando el entorno —\n', 'i'); log('DETENER'); start();
+}
 $('stdin').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
-  const line = $('stdin').value; $('stdin').value = ''; $('stdin').disabled = true; print(line + '\n', 'i');
+  if (e.key !== 'Enter' || $('stdin').disabled) return;
+  const line = $('stdin').value; $('stdin').value = ''; $('stdin').disabled = true; print(line + '\n', 'i'); setState('busy', 'ejecutando…');
   const bytes = new TextEncoder().encode(line); data.set(bytes); Atomics.store(flag, 1, bytes.length); Atomics.store(flag, 0, 1); Atomics.notify(flag, 0);
 });
-$('run').onclick = () => {
-  const files = [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
-  out.textContent = ''; $('run').disabled = true; log('EJECUTAR', files.length + ' archivo(s)'); worker.postMessage({ type: 'run', files });
-};
-$('stop').onclick = () => { worker.terminate(); print('\n— detenido; reiniciando el entorno —\n', 'i'); log('DETENER'); start(); };
+$('run').onclick = requestRun;
+$('stop').onclick = doStop;
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); requestRun(); } });
 start();

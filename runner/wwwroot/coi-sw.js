@@ -5,7 +5,8 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   const r = e.request;
   if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') return;
-  e.respondWith(fetch(r).then((res) => {
+  // 'no-cache': siempre revalida con el servidor (respuesta 304 si no cambió), así no se sirven versiones viejas
+  e.respondWith(fetch(new Request(r, { cache: 'no-cache' })).then((res) => {
     if (res.status === 0) return res;
     const h = new Headers(res.headers);
     h.set('Cross-Origin-Opener-Policy', 'same-origin');

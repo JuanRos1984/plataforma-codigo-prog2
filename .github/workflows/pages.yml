@@ -22,6 +22,8 @@ jobs:
         run: dotnet publish runner/Runner.csproj -c Release -o out
       - name: Quitar precomprimidos (Pages comprime por su cuenta)
         run: find out/wwwroot -name '*.br' -o -name '*.gz' | xargs rm -f
+      - name: Versionar archivos (evita cachés viejas)
+        run: sed -i "s/__V__/${GITHUB_SHA::8}/g" out/wwwroot/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: out/wwwroot
