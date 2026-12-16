@@ -1,4 +1,4 @@
-import { source, DEMO } from './student-data.js';
+import { source, DEMO, DEMO_PY } from './student-data.js';
 const $ = (id) => document.getElementById(id);
 $('isol').textContent = self.crossOriginIsolated ? 'consola real ✔' : 'sin aislamiento ✘';
 
@@ -7,7 +7,7 @@ const SKEY = 'plataforma.sesion.v1';
 async function loginFlow() {
   const saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
   if (saved?.token) { try { return { token: saved.token, info: saved.info, loaded: await source.load(saved.token) }; } catch { localStorage.removeItem(SKEY); } }
-  $('gsim').textContent = source.label + `. Para probar: código ${DEMO.code} y clave ${DEMO.key}.`;
+  $('gsim').textContent = source.label + `. Para probar: ${DEMO.code} / ${DEMO.key} (C#) o ${DEMO_PY.code} / ${DEMO_PY.key} (Python).`;
   $('greq').onclick = () => { $('gform').style.display = 'none'; $('greqf').style.display = 'block'; $('gid').focus(); };
   $('gback').onclick = () => { $('greqf').style.display = 'none'; $('gform').style.display = 'block'; };
   $('gsend').onclick = async () => { const r = await source.requestEnrollment($('gid').value); $('greqmsg').style.color = r.ok ? '#7c7' : '#f77'; $('greqmsg').textContent = r.ok ? 'Solicitud enviada. Tu profesor te entregará un código y una clave.' : 'Escribe tu matrícula o correo.'; };
@@ -22,6 +22,7 @@ async function loginFlow() {
     $('gin').onclick = go; $('gkey').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   });
 }
+const TITLE = 'Plataforma de código';
 const sessionP = loginFlow();                      // el aviso aparece de inmediato mientras Monaco carga
 
 // ---------- telemetría ----------
@@ -35,10 +36,14 @@ function log(kind, extra = '') {
 // ---------- Monaco ----------
 let monaco, editor, current = null;
 const models = new Map();            // nombre -> { model, state }
-const STARTER = {
-  'Program.cs': 'Console.Write("Tu nombre: ");\nvar nombre = Console.ReadLine();\nConsole.WriteLine($"Hola, {nombre}!");\n'
+// Adaptadores por lenguaje: lo único que cambia entre C# y Python
+const LANGS = {
+  csharp: { id: 'cs', monaco: 'csharp', ext: '.cs', main: 'Program.cs', example: 'Gato.cs', worker: 'worker.js', label: 'C#',
+    nameRe: /^[A-Za-z_][A-Za-z0-9_]*\.cs$/, starter: 'Console.Write("Tu nombre: ");\nvar nombre = Console.ReadLine();\nConsole.WriteLine($"Hola, {nombre}!");\n' },
+  python: { id: 'py', monaco: 'python', ext: '.py', main: 'main.py', example: 'gato.py', worker: 'py/worker.js', label: 'Python',
+    nameRe: /^[A-Za-z_][A-Za-z0-9_]*\.py$/, reserved: new Set('random math json time datetime os sys string collections statistics re copy typing itertools functools io csv turtle decimal fractions operator'.split(' ')), starter: 'nombre = input("Tu nombre: ")\nprint(f"Hola, {nombre}!")\n' }
 };
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*\.cs$/;
+let L = LANGS.csharp;                                   // se fija al iniciar sesión según el curso
 
 require.config({ paths: { vs: 'vendor/monaco/vs' } });
 await new Promise((res) => require(['vs/editor/editor.main'], res));
@@ -70,7 +75,7 @@ editor.onDidChangeModelContent((e) => {
 
 // ---------- archivos y pestañas ----------
 function addFile(name, text = '') {
-  const model = monaco.editor.createModel(text, 'csharp', monaco.Uri.parse('file:///' + name));
+  const model = monaco.editor.createModel(text, L.monaco, monaco.Uri.parse('file:///' + name));
   models.set(name, { model, state: null });
 }
 function show(name) {
@@ -83,7 +88,7 @@ function tabs() {
   for (const name of models.keys()) {
     const d = document.createElement('div'); d.className = 'tab' + (name === current ? ' on' : '');
     const s = document.createElement('span'); s.textContent = name; d.append(s);
-    if (name !== 'Program.cs') {
+    if (name !== L.main) {
       const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Eliminar archivo';
       x.onclick = (ev) => { ev.stopPropagation(); removeFile(name); }; d.append(x);
     }
@@ -102,8 +107,9 @@ $('add').onclick = openNew;
 $('newname').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') return closeNew();
   if (e.key !== 'Enter') return;
-  let n = $('newname').value.trim(); if (n && !n.toLowerCase().endsWith('.cs')) n += '.cs';
-  if (!NAME_RE.test(n)) { $('newerr').textContent = 'Nombre no válido: letras, números y _, sin espacios (ej. Gato.cs)'; return; }
+  let n = $('newname').value.trim(); if (n && !n.toLowerCase().endsWith(L.ext)) n += L.ext;
+  if (!L.nameRe.test(n)) { $('newerr').textContent = `Nombre no válido: letras, números y _, sin espacios (ej. ${L.example})`; return; }
+  if (L.reserved?.has(n.slice(0, -L.ext.length).toLowerCase())) { $('newerr').textContent = 'Ese nombre es de un módulo de Python y lo taparía (p. ej. random.py). Elige otro.'; return; }
   if ([...models.keys()].some((k) => k.toLowerCase() === n.toLowerCase())) { $('newerr').textContent = 'Ya existe ese archivo'; return; }
   addFile(n); log('ARCHIVO-CREADO', n); closeNew(); show(n); scheduleSave();
 });
@@ -111,13 +117,14 @@ $('newname').addEventListener('paste', (e) => { e.preventDefault(); log('BLOQUEA
 
 // ---------- sesión: restaurar trabajo, guardado automático, comentarios ----------
 const session = await sessionP; const { token } = session;
+L = LANGS[session.info.challenge.language] ?? LANGS.csharp; $('newname').placeholder = 'nombre' + L.ext; document.title = TITLE;
 $('gate').style.display = 'none';
 $('etitle').textContent = 'Desafío: ' + session.info.challenge.title; $('etext').textContent = session.info.challenge.statement;
 $('wcode').textContent = 'código ' + session.info.code;
 $('logout').onclick = async () => { await flush(); localStorage.removeItem(SKEY); location.reload(); };
 const savedFiles = session.loaded.files;
-if (savedFiles?.length) { const f = [...savedFiles].sort((a, b) => (b.name === 'Program.cs') - (a.name === 'Program.cs')); for (const x of f) addFile(x.name, x.text); if (!models.has('Program.cs')) addFile('Program.cs', STARTER['Program.cs']); }
-else for (const [n, t] of Object.entries(STARTER)) addFile(n, t);
+if (savedFiles?.length) { const f = [...savedFiles].sort((a, b) => (b.name === L.main) - (a.name === L.main)); for (const x of f) addFile(x.name, x.text); if (!models.has(L.main)) addFile(L.main, L.starter); }
+else addFile(L.main, L.starter);
 show([...models.keys()][0]);
 log('SESION-INICIADA');
 
@@ -141,7 +148,7 @@ function decorate() {
 }
 function renderComs() {
   const b = $('badge'), n = unread().length; b.style.display = n ? 'inline' : 'none'; b.textContent = n;
-  document.title = (n ? `(${n}) ` : '') + 'Plataforma de código C# – Programación II';
+  document.title = (n ? `(${n}) ` : '') + TITLE;
   const box = $('coms'); box.replaceChildren();
   if (!comments.length) { box.textContent = 'Aún no tienes comentarios de tu profesor.'; }
   [...comments].sort((a, b) => b.t - a.t).forEach((c) => {
@@ -154,7 +161,7 @@ function renderComs() {
   decorate();
 }
 function markSeen() { comments.forEach((c) => seen.add(c.id)); localStorage.setItem(SEEN_KEY, JSON.stringify([...seen])); }
-$('cbtn').onclick = () => { const open = $('coms').style.display !== 'block'; if (open) { renderComs(); $('coms').style.display = 'block'; $('toast').style.display = 'none'; setTimeout(() => { markSeen(); $('badge').style.display = 'none'; document.title = 'Plataforma de código C# – Programación II'; }, 1500); } else { $('coms').style.display = 'none'; renderComs(); } };
+$('cbtn').onclick = () => { const open = $('coms').style.display !== 'block'; if (open) { renderComs(); $('coms').style.display = 'block'; $('toast').style.display = 'none'; setTimeout(() => { markSeen(); $('badge').style.display = 'none'; document.title = TITLE; }, 1500); } else { $('coms').style.display = 'none'; renderComs(); } };
 $('toast').onclick = () => { $('toast').style.display = 'none'; if ($('coms').style.display !== 'block') $('cbtn').click(); };
 comments = session.loaded.comments; renderComs();
 async function pollComments() {
@@ -169,6 +176,7 @@ setInterval(pollComments, 10000);
 // ---------- worker / consola (con estados) ----------
 const V = new URL(import.meta.url).search;      // versión de despliegue, evita cachés viejas
 const out = $('out'); let worker, sab, flag, data;
+let isab, intr, stopTimer;
 let state = 'loading';                          // loading | ready | busy
 let pendingRun = false;
 function print(text, cls = '') { const s = document.createElement('span'); s.className = cls; s.textContent = text; out.append(s); out.scrollTop = 1e9; }
@@ -182,18 +190,19 @@ function setState(st, msg) {
 function start() {
   setState('loading', 'cargando el entorno de ejecución…');
   $('stdin').disabled = true;
+  isab = new SharedArrayBuffer(4); intr = new Int32Array(isab);
   sab = new SharedArrayBuffer(8 + 65536); flag = new Int32Array(sab, 0, 2); data = new Uint8Array(sab, 8);
-  worker = new Worker('worker.js' + V, { type: 'module' });
+  worker = new Worker(L.worker + V, { type: 'module' });
   worker.onmessage = (e) => {
     const m = e.data;
-    if (m.type === 'ready') { setState('ready', `listo · entorno en ${(m.bootMs / 1000).toFixed(1)} s`); if (pendingRun) { pendingRun = false; doRun(); } }
+    if (m.type === 'ready') { setState('ready', `listo · ${L.label}${m.python ? ' ' + m.python : ''} · entorno en ${(m.bootMs / 1000).toFixed(1)} s`); if (pendingRun) { pendingRun = false; doRun(); } }
     else if (m.type === 'out') print(m.text, m.err ? 'e' : '');
     else if (m.type === 'needInput') { $('stdin').disabled = false; $('stdin').focus(); setState('busy', 'esperando tu entrada…'); }
     else if (m.type === 'compiled') { const d1 = m.diagnostics.find((x) => /error CS\d+/.test(x)); const mm = d1 && d1.match(/error (CS\d+): (.*)$/); log('EJECUTAR', m.ok ? 'ok' : mm ? `${mm[1]}: ${mm[2]}` : 'error'); flush(m.ok ? 'ok' : mm ? `${mm[1]}: ${mm[2]}` : 'error'); m.diagnostics.forEach((d) => print(d + '\n', 'e')); print(m.ok ? `— compilado en ${m.ms} ms —\n` : '— errores de compilación —\n', 'i'); if (!m.ok) setState('ready', 'listo · corrige los errores y vuelve a ejecutar'); else setState('busy', 'ejecutando…'); }
-    else if (m.type === 'finished') { if (m.error) print(m.error + '\n', 'e'); print('— fin —\n', 'i'); $('stdin').disabled = true; setState('ready', 'listo · puedes ejecutar de nuevo'); }
+    else if (m.type === 'finished') { clearTimeout(stopTimer); if (L.id === 'py') { const r = m.error ? 'error: ' + (m.error.trim().split('\n').pop() ?? '') : 'ok'; log('EJECUTAR', r); flush(r); } if (m.error) print(m.error.replace(/\n?$/, '\n'), 'e'); print('— fin —\n', 'i'); $('stdin').disabled = true; setState('ready', 'listo · puedes ejecutar de nuevo'); }
     else if (m.type === 'fatal') { print('FATAL: ' + m.error + '\n', 'e'); setState('ready', 'error interno; pulsa Detener o recarga'); $('stop').disabled = false; }
   };
-  worker.postMessage({ type: 'init', sab });
+  worker.postMessage({ type: 'init', sab, isab });
 }
 function doRun() {
   const files = [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
@@ -207,7 +216,13 @@ function requestRun() {
 }
 function doStop() {
   if (state !== 'busy') return;
-  worker.terminate(); pendingRun = false; print('\n— detenido por el usuario; reiniciando el entorno —\n', 'i'); log('DETENER'); start();
+  log('DETENER');
+  if (L.id === 'py') {                                          // Python: interrupción limpia, sin reiniciar
+    Atomics.store(intr, 0, 2); Atomics.store(flag, 0, 2); Atomics.notify(flag, 0); print('\n— deteniendo… —\n', 'i');
+    stopTimer = setTimeout(() => { worker.terminate(); pendingRun = false; print('— el programa no respondió; se reinicia el entorno —\n', 'i'); start(); }, 3000);
+    return;
+  }
+  worker.terminate(); pendingRun = false; print('\n— detenido por el usuario; reiniciando el entorno —\n', 'i'); start();
 }
 $('stdin').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || $('stdin').disabled) return;

@@ -18,18 +18,26 @@ const KEY = 'plataforma.sim.v1';
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 
-export const DEMO = { code: 'DEMO1', key: 'demo-0000' };     // solo en el modo simulado
+export const DEMO = { code: 'DEMO1', key: 'demo-0000' };     // solo en el modo simulado (C#)
+export const DEMO_PY = { code: 'DEMOPY', key: 'demo-1111' };  // idem (Python)
 
+const CHALLENGE_PY = {
+  id: 'f1', language: 'python', title: 'Promedio de notas',
+  statement: 'Enunciado de ejemplo (simulado).\n\nPide tres notas por consola, calcula el promedio y muestra si el estudiante aprueba (promedio mayor o igual a 70).\n\nUsa input(), int() o float() y un if/else.'
+};
 const CHALLENGE = {
-  id: 'c1', title: 'Singleton: configuración global',
+  id: 'c1', language: 'csharp', title: 'Singleton: configuración global',
   statement: 'Enunciado de ejemplo (simulado).\n\nImplementa una clase de configuración global con el patrón Singleton: una sola instancia, acceso mediante una propiedad estática y constructor privado. Desde Program.cs, muestra que dos referencias apuntan a la misma instancia.\n\nCada clase va en su propio archivo (botón +).'
 };
 
 export class SimSource {
   label = 'Modo simulado: los datos se guardan solo en este navegador';
   async _db() {
-    let db = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (!db) { db = { students: {}, requests: [] }; db.students[DEMO.code] = { keyHash: await sha(DEMO.key), active: true, files: null, snapshots: [], events: [], lastActivity: 0, comments: [] }; this._put(db); }
+    let db = JSON.parse(localStorage.getItem(KEY) || 'null'), changed = false;
+    if (!db) { db = { students: {}, requests: [] }; changed = true; }
+    // siembra (o completa, si la base es de una versión anterior) los alumnos de demostración
+    for (const d of [DEMO, DEMO_PY]) if (!db.students[d.code]) { db.students[d.code] = { keyHash: await sha(d.key), active: true, files: null, snapshots: [], events: [], lastActivity: 0, comments: [] }; changed = true; }
+    if (changed) this._put(db);
     return db;
   }
   _put(db) { localStorage.setItem(KEY, JSON.stringify(db)); }
@@ -43,7 +51,8 @@ export class SimSource {
     const h = await sha(String(key).trim());
     if (!s || s.keyHash !== h) return { ok: false, reason: 'Código o clave incorrectos.' };
     if (!s.active) return { ok: false, reason: 'Tu acceso está desactivado. Habla con tu profesor.' };
-    return { ok: true, token: `${code}.${h}`, info: { code, course: 'Programación II (C#)', section: 'Sección 1', challenge: CHALLENGE } };
+    const py = code === DEMO_PY.code;
+    return { ok: true, token: `${code}.${h}`, info: { code, course: py ? 'Fundamentos de Programación (Python)' : 'Programación II (C#)', section: 'Sección 1', challenge: py ? CHALLENGE_PY : CHALLENGE } };
   }
   async load(token) { const db = await this._db(); const s = await this._who(token, db); return { files: s.files, comments: [...s.comments] }; }
   async save(token, { files, events = [], run = null }) {
