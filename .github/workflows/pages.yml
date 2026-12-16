@@ -1,0 +1,36 @@
+name: Desplegar en GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publicar
+        run: dotnet publish runner/Runner.csproj -c Release -o out
+      - name: Quitar precomprimidos (Pages comprime por su cuenta)
+        run: find out/wwwroot -name '*.br' -o -name '*.gz' | xargs rm -f
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out/wwwroot
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
