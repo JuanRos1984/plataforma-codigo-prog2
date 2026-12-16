@@ -1,8 +1,31 @@
+import { source, DEMO } from './student-data.js';
 const $ = (id) => document.getElementById(id);
 $('isol').textContent = self.crossOriginIsolated ? 'consola real ✔' : 'sin aislamiento ✘';
 
+// ---------- acceso (código personal + aviso de telemetría) ----------
+const SKEY = 'plataforma.sesion.v1';
+async function loginFlow() {
+  const saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
+  if (saved?.token) { try { return { token: saved.token, info: saved.info, loaded: await source.load(saved.token) }; } catch { localStorage.removeItem(SKEY); } }
+  $('gsim').textContent = source.label + `. Para probar: código ${DEMO.code} y clave ${DEMO.key}.`;
+  $('greq').onclick = () => { $('gform').style.display = 'none'; $('greqf').style.display = 'block'; $('gid').focus(); };
+  $('gback').onclick = () => { $('greqf').style.display = 'none'; $('gform').style.display = 'block'; };
+  $('gsend').onclick = async () => { const r = await source.requestEnrollment($('gid').value); $('greqmsg').style.color = r.ok ? '#7c7' : '#f77'; $('greqmsg').textContent = r.ok ? 'Solicitud enviada. Tu profesor te entregará un código y una clave.' : 'Escribe tu matrícula o correo.'; };
+  return new Promise((resolve) => {
+    const go = async () => {
+      if (!$('gok').checked) { $('gerr').textContent = 'Debes aceptar el registro para continuar.'; return; }
+      const r = await source.login($('gcode').value, $('gkey').value);
+      if (!r.ok) { $('gerr').textContent = r.reason; return; }
+      localStorage.setItem(SKEY, JSON.stringify({ token: r.token, info: r.info, acepto: new Date().toISOString() }));
+      resolve({ token: r.token, info: r.info, loaded: await source.load(r.token) });
+    };
+    $('gin').onclick = go; $('gkey').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  });
+}
+const sessionP = loginFlow();                      // el aviso aparece de inmediato mientras Monaco carga
+
 // ---------- telemetría ----------
-const tele = [];
+const tele = []; let sentIdx = 0, comments = [], seen = new Set(), decos = [];
 function log(kind, extra = '') {
   tele.push({ t: Date.now(), file: current, kind, extra });
   $('tele').insertAdjacentHTML('beforeend', `<div>${new Date().toLocaleTimeString()} ${current ?? ''} ${kind} ${extra}</div>`);
@@ -40,6 +63,7 @@ editor.addCommand(K.Shift | C.Insert, () => log('BLOQUEADO:atajo-pegar'));
 editor.addCommand(K.CtrlCmd | C.Enter, () => requestRun());   // Monaco usaría Ctrl+Enter para insertar una línea
 editor.onDidPaste(() => { log('PEGADO-DETECTADO', 'deshecho'); editor.trigger('plataforma', 'undo', null); });
 editor.onDidChangeModelContent((e) => {
+  scheduleSave();
   if (e.isUndoing || e.isRedoing) return;
   for (const c of e.changes) if (c.text.length > 40 && !/^\s*$/.test(c.text)) log('RAFAGA', c.text.length + ' caracteres');
 });
@@ -52,7 +76,7 @@ function addFile(name, text = '') {
 function show(name) {
   if (current && models.has(current)) models.get(current).state = editor.saveViewState();
   current = name; const m = models.get(name);
-  editor.setModel(m.model); if (m.state) editor.restoreViewState(m.state); editor.focus(); tabs();
+  editor.setModel(m.model); if (m.state) editor.restoreViewState(m.state); editor.focus(); tabs(); decorate();
 }
 function tabs() {
   const t = $('tabs'); t.innerHTML = '';
@@ -69,7 +93,7 @@ function tabs() {
 function removeFile(name) {
   const m = models.get(name);
   if (m.model.getValue().trim() && !confirm(`¿Eliminar ${name}? Se perderá su contenido.`)) return;
-  m.model.dispose(); models.delete(name); log('ARCHIVO-ELIMINADO', name);
+  m.model.dispose(); models.delete(name); log('ARCHIVO-ELIMINADO', name); scheduleSave();
   if (current === name) { current = null; show(models.keys().next().value); } else tabs();
 }
 function openNew() { $('newname').style.display = 'inline-block'; $('newname').value = ''; $('newerr').textContent = ''; $('newname').focus(); }
@@ -81,12 +105,66 @@ $('newname').addEventListener('keydown', (e) => {
   let n = $('newname').value.trim(); if (n && !n.toLowerCase().endsWith('.cs')) n += '.cs';
   if (!NAME_RE.test(n)) { $('newerr').textContent = 'Nombre no válido: letras, números y _, sin espacios (ej. Gato.cs)'; return; }
   if ([...models.keys()].some((k) => k.toLowerCase() === n.toLowerCase())) { $('newerr').textContent = 'Ya existe ese archivo'; return; }
-  addFile(n); log('ARCHIVO-CREADO', n); closeNew(); show(n);
+  addFile(n); log('ARCHIVO-CREADO', n); closeNew(); show(n); scheduleSave();
 });
 $('newname').addEventListener('paste', (e) => { e.preventDefault(); log('BLOQUEADO:paste-nombre'); });
 
-for (const [n, t] of Object.entries(STARTER)) addFile(n, t);
-show('Program.cs');
+// ---------- sesión: restaurar trabajo, guardado automático, comentarios ----------
+const session = await sessionP; const { token } = session;
+$('gate').style.display = 'none';
+$('etitle').textContent = 'Desafío: ' + session.info.challenge.title; $('etext').textContent = session.info.challenge.statement;
+$('wcode').textContent = 'código ' + session.info.code;
+$('logout').onclick = async () => { await flush(); localStorage.removeItem(SKEY); location.reload(); };
+const savedFiles = session.loaded.files;
+if (savedFiles?.length) { const f = [...savedFiles].sort((a, b) => (b.name === 'Program.cs') - (a.name === 'Program.cs')); for (const x of f) addFile(x.name, x.text); if (!models.has('Program.cs')) addFile('Program.cs', STARTER['Program.cs']); }
+else for (const [n, t] of Object.entries(STARTER)) addFile(n, t);
+show([...models.keys()][0]);
+log('SESION-INICIADA');
+
+let saveT = null;
+const snapFiles = () => [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
+function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(() => flush(), 3000); }
+async function flush(run = null) {
+  clearTimeout(saveT); const n = tele.length; const events = tele.slice(sentIdx, n).filter((e) => e.kind !== 'EJECUTAR').map(({ t, kind, extra }) => ({ t, kind, extra }));
+  try { await source.save(token, { files: snapFiles(), events, run }); sentIdx = n; $('saved').textContent = '✔ guardado ' + new Date().toLocaleTimeString(); $('saved').style.color = '#6a6'; }
+  catch { $('saved').textContent = '⚠ sin guardar; reintentando…'; $('saved').style.color = '#e90'; scheduleSave(); }
+}
+setInterval(() => source.ping(token).catch(() => {}), 20000);
+window.addEventListener('pagehide', () => { flush(); });
+
+const unread = () => comments.filter((c) => !seen.has(c.id));
+const SEEN_KEY = 'plataforma.vistos.' + session.info.code;
+seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'));
+function decorate() {
+  if (!editor || !current) return;
+  decos = editor.deltaDecorations(decos, comments.filter((c) => c.file === current && c.line >= 1).map((c) => ({ range: new monaco.Range(c.line, 1, c.line, 1), options: { isWholeLine: true, className: 'comline', hoverMessage: { value: '💬 ' + c.text } } })));
+}
+function renderComs() {
+  const b = $('badge'), n = unread().length; b.style.display = n ? 'inline' : 'none'; b.textContent = n;
+  document.title = (n ? `(${n}) ` : '') + 'Plataforma de código C# – Programación II';
+  const box = $('coms'); box.replaceChildren();
+  if (!comments.length) { box.textContent = 'Aún no tienes comentarios de tu profesor.'; }
+  [...comments].sort((a, b) => b.t - a.t).forEach((c) => {
+    const d = document.createElement('div'); d.className = 'com' + (seen.has(c.id) ? '' : ' new');
+    const h = document.createElement('small'); h.textContent = `${new Date(c.t).toLocaleString()} · ${c.file ?? ''}${c.line ? ' línea ' + c.line : ''}`;
+    const t = document.createElement('div'); t.textContent = c.text; d.append(h, t);
+    d.onclick = () => { if (c.file && models.has(c.file)) show(c.file); if (c.line) { editor.revealLineInCenter(c.line); editor.setPosition({ lineNumber: c.line, column: 1 }); } };
+    box.append(d);
+  });
+  decorate();
+}
+function markSeen() { comments.forEach((c) => seen.add(c.id)); localStorage.setItem(SEEN_KEY, JSON.stringify([...seen])); }
+$('cbtn').onclick = () => { const open = $('coms').style.display !== 'block'; if (open) { renderComs(); $('coms').style.display = 'block'; $('toast').style.display = 'none'; setTimeout(() => { markSeen(); $('badge').style.display = 'none'; document.title = 'Plataforma de código C# – Programación II'; }, 1500); } else { $('coms').style.display = 'none'; renderComs(); } };
+$('toast').onclick = () => { $('toast').style.display = 'none'; if ($('coms').style.display !== 'block') $('cbtn').click(); };
+comments = session.loaded.comments; renderComs();
+async function pollComments() {
+  try {
+    const fresh = await source.comments(token); const known = new Set(comments.map((c) => c.id)); const added = fresh.filter((c) => !known.has(c.id));
+    comments = fresh;
+    if (added.length) { renderComs(); if ($('coms').style.display === 'block') markSeen(); else { $('toast').textContent = `💬 Tu profesor dejó ${added.length} comentario${added.length > 1 ? 's' : ''}. Haz clic para verlos.`; $('toast').style.display = 'block'; } }
+  } catch { /* sin conexión: se reintenta */ }
+}
+setInterval(pollComments, 10000);
 
 // ---------- worker / consola (con estados) ----------
 const V = new URL(import.meta.url).search;      // versión de despliegue, evita cachés viejas
@@ -111,7 +189,7 @@ function start() {
     if (m.type === 'ready') { setState('ready', `listo · entorno en ${(m.bootMs / 1000).toFixed(1)} s`); if (pendingRun) { pendingRun = false; doRun(); } }
     else if (m.type === 'out') print(m.text, m.err ? 'e' : '');
     else if (m.type === 'needInput') { $('stdin').disabled = false; $('stdin').focus(); setState('busy', 'esperando tu entrada…'); }
-    else if (m.type === 'compiled') { m.diagnostics.forEach((d) => print(d + '\n', 'e')); print(m.ok ? `— compilado en ${m.ms} ms —\n` : '— errores de compilación —\n', 'i'); if (!m.ok) setState('ready', 'listo · corrige los errores y vuelve a ejecutar'); else setState('busy', 'ejecutando…'); }
+    else if (m.type === 'compiled') { const d1 = m.diagnostics.find((x) => /error CS\d+/.test(x)); const mm = d1 && d1.match(/error (CS\d+): (.*)$/); log('EJECUTAR', m.ok ? 'ok' : mm ? `${mm[1]}: ${mm[2]}` : 'error'); flush(m.ok ? 'ok' : mm ? `${mm[1]}: ${mm[2]}` : 'error'); m.diagnostics.forEach((d) => print(d + '\n', 'e')); print(m.ok ? `— compilado en ${m.ms} ms —\n` : '— errores de compilación —\n', 'i'); if (!m.ok) setState('ready', 'listo · corrige los errores y vuelve a ejecutar'); else setState('busy', 'ejecutando…'); }
     else if (m.type === 'finished') { if (m.error) print(m.error + '\n', 'e'); print('— fin —\n', 'i'); $('stdin').disabled = true; setState('ready', 'listo · puedes ejecutar de nuevo'); }
     else if (m.type === 'fatal') { print('FATAL: ' + m.error + '\n', 'e'); setState('ready', 'error interno; pulsa Detener o recarga'); $('stop').disabled = false; }
   };
@@ -119,7 +197,7 @@ function start() {
 }
 function doRun() {
   const files = [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
-  out.textContent = ''; $('stdin').value = ''; log('EJECUTAR', files.length + ' archivo(s)');
+  out.textContent = ''; $('stdin').value = '';
   setState('busy', 'compilando…'); worker.postMessage({ type: 'run', files });
 }
 function requestRun() {

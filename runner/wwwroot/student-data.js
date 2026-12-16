@@ -1,0 +1,64 @@
+// ============================================================================
+// Capa de datos del lado del estudiante.
+//
+// CONTRATO (todo async). SimSource lo implementa con un "servidor simulado" guardado en el
+// localStorage de este navegador; más adelante una SupabaseSource implementará los mismos métodos.
+//
+//   login(code, key)          -> {ok:true, token, info:{code, course, section, challenge:{id,title,statement}}} | {ok:false, reason}
+//   load(token)               -> {files:[{name,text}]|null, comments:[{id,t,file,line,text}]}
+//   save(token, {files, events, run})   guarda una instantánea (si cambió) y los eventos nuevos
+//   ping(token)               -> marca actividad (latido)
+//   comments(token)           -> [{id,t,file,line,text}]
+//   requestEnrollment(ident)  -> {ok}      (matrícula o correo; el profesor la descarta al aprobar)
+//
+// El servidor nunca recibe nombres: solo el código anónimo.
+// ============================================================================
+
+const KEY = 'plataforma.sim.v1';
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+
+export const DEMO = { code: 'DEMO1', key: 'demo-0000' };     // solo en el modo simulado
+
+const CHALLENGE = {
+  id: 'c1', title: 'Singleton: configuración global',
+  statement: 'Enunciado de ejemplo (simulado).\n\nImplementa una clase de configuración global con el patrón Singleton: una sola instancia, acceso mediante una propiedad estática y constructor privado. Desde Program.cs, muestra que dos referencias apuntan a la misma instancia.\n\nCada clase va en su propio archivo (botón +).'
+};
+
+export class SimSource {
+  label = 'Modo simulado: los datos se guardan solo en este navegador';
+  async _db() {
+    let db = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!db) { db = { students: {}, requests: [] }; db.students[DEMO.code] = { keyHash: await sha(DEMO.key), active: true, files: null, snapshots: [], events: [], lastActivity: 0, comments: [] }; this._put(db); }
+    return db;
+  }
+  _put(db) { localStorage.setItem(KEY, JSON.stringify(db)); }
+  async _who(token, db) {
+    const [code, h] = String(token).split('.'); const s = db.students[code];
+    if (!s || !s.active || s.keyHash !== h) throw new Error('sesión no válida');
+    return s;
+  }
+  async login(code, key) {
+    const db = await this._db(); code = String(code).trim().toUpperCase(); const s = db.students[code];
+    const h = await sha(String(key).trim());
+    if (!s || s.keyHash !== h) return { ok: false, reason: 'Código o clave incorrectos.' };
+    if (!s.active) return { ok: false, reason: 'Tu acceso está desactivado. Habla con tu profesor.' };
+    return { ok: true, token: `${code}.${h}`, info: { code, course: 'Programación II (C#)', section: 'Sección 1', challenge: CHALLENGE } };
+  }
+  async load(token) { const db = await this._db(); const s = await this._who(token, db); return { files: s.files, comments: [...s.comments] }; }
+  async save(token, { files, events = [], run = null }) {
+    const db = await this._db(); const s = await this._who(token, db); const now = Date.now();
+    const last = s.snapshots.at(-1);
+    if (files && JSON.stringify(last?.files) !== JSON.stringify(files)) { s.snapshots.push({ t: now, files }); if (s.snapshots.length > 300) s.snapshots.splice(0, s.snapshots.length - 300); s.files = files; }
+    s.events.push(...events); if (run) s.events.push({ t: now, kind: 'EJECUTAR', extra: run });
+    s.lastActivity = now; this._put(db);
+  }
+  async ping(token) { const db = await this._db(); const s = await this._who(token, db); s.lastActivity = Date.now(); this._put(db); }
+  async comments(token) { const db = await this._db(); return [...(await this._who(token, db)).comments]; }
+  async requestEnrollment(ident) {
+    const db = await this._db(); ident = String(ident).trim(); if (!ident) return { ok: false };
+    db.requests.push({ id: crypto.randomUUID(), ident, requestedAt: Date.now() }); this._put(db); return { ok: true };
+  }
+}
+
+export const source = new SimSource();
