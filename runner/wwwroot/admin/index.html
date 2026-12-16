@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Panel del profesor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>
+ *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:#1e1e1e;color:#ddd;font-size:14px}
+ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#252526;border-bottom:1px solid #3c3c3c}
+ select,input,button,textarea{font:inherit;color:#ddd;background:#3c3c3c;border:1px solid #555;border-radius:4px;padding:4px 8px}
+ button{cursor:pointer} button:hover{background:#4a4a4a} button.primary{background:#0e639c;border-color:#0e639c;color:#fff} button.danger{background:#7a1f12;border-color:#7a1f12}
+ nav button.on{background:#0e639c;border-color:#0e639c;color:#fff}
+ .demo{background:#b58900;color:#000;font-weight:700;padding:2px 8px;border-radius:4px;font-size:12px}
+ .spacer{flex:1} #view{padding:12px}
+ h2{margin:0 0 8px;font-size:16px} h3{margin:12px 0 6px;font-size:14px;color:#9cdcfe}
+ .strip{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;align-items:center;color:#bbb}
+ .strip b{color:#fff}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+ .card{background:#2d2d2d;border:1px solid #444;border-left:5px solid #666;border-radius:6px;padding:8px;cursor:pointer}
+ .card:hover{background:#353535} .card.on{border-left-color:#3fb950} .card.idle{border-left-color:#d29922} .card.off{border-left-color:#666;opacity:.7} .card.flag{box-shadow:0 0 0 2px #f85149 inset}
+ .card .nm{font-weight:700;display:flex;justify-content:space-between;gap:6px} .card .sub{color:#999;font-size:12px}
+ .card .st{margin-top:4px;font-size:12px;display:flex;gap:10px;flex-wrap:wrap}
+ .badge{background:#f85149;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;font-weight:700} .badge.w{background:#d29922;color:#000}
+ table{border-collapse:collapse;width:100%;max-width:1000px} th,td{border-bottom:1px solid #3c3c3c;padding:6px 8px;text-align:left} th{color:#9cdcfe;font-weight:600}
+ .box{background:#2d2d2d;border:1px solid #444;border-radius:6px;padding:10px;margin-bottom:12px;max-width:1000px}
+ .muted{color:#888;font-size:12px} .ok{color:#3fb950} .bad{color:#f85149}
+ #drawer{position:fixed;top:0;right:0;bottom:0;width:min(1100px,94vw);background:#1e1e1e;border-left:2px solid #0e639c;box-shadow:-8px 0 24px #000a;display:flex;flex-direction:column;z-index:10}
+ #drawer[hidden]{display:none}
+ #dh{display:flex;gap:10px;align-items:center;padding:8px 12px;background:#252526;border-bottom:1px solid #3c3c3c}
+ #dbody{flex:1;display:grid;grid-template-columns:1fr 300px;min-height:0}
+ #dleft{display:flex;flex-direction:column;min-height:0;min-width:0;padding:8px}
+ #dright{border-left:1px solid #3c3c3c;overflow:auto;padding:8px}
+ #dtabs{display:flex;gap:2px;margin-bottom:4px} #dtabs button.on{background:#1e1e1e;border-color:#0e639c;color:#fff;font-weight:600}
+ #ded{flex:1;min-height:200px;border:1px solid #444}
+ #tl{padding-top:6px} #tl input[type=range]{width:100%;padding:0}
+ #mk{position:relative;height:18px;background:#2a2a2a;border-radius:3px;margin-top:4px}
+ #mk i{position:absolute;top:3px;width:9px;height:12px;border-radius:2px;cursor:pointer;transform:translateX(-4px)}
+ .k-paste{background:#f85149}.k-burst{background:#ff9d3a}.k-ok{background:#3fb950}.k-err{background:#d29922}.k-file{background:#58a6ff}
+ .cm{border:1px solid #444;border-radius:4px;padding:6px;margin-bottom:6px;background:#2d2d2d} .cm a{color:#58a6ff;cursor:pointer}
+ .glyph-c{background:#58a6ff;width:6px !important;margin-left:3px;border-radius:3px}
+ body.proj .nomproj,body.proj #dright{display:none} body.proj #dbody{grid-template-columns:1fr} body.proj .card .sub{display:none}
+ body.proj #ded{font-size:1.4em}
+ code.k{background:#111;padding:1px 6px;border-radius:3px;font-family:Consolas,monospace}
+</style></head><body>
+<header>
+ <b>Panel del profesor</b><span class="demo" title="Aún no hay almacenamiento conectado">DATOS SIMULADOS</span>
+ <select id="course"></select><select id="section"></select><select id="challenge"></select>
+ <nav id="nav"></nav><span class="spacer"></span>
+ <label class="nomproj"><input type="checkbox" id="proj"> Modo proyector</label>
+ <button id="loadNames" title="CSV con columnas: codigo,nombre">Cargar nombres…</button><input type="file" id="namesFile" accept=".csv,text/csv" hidden>
+ <button id="saveNames">Respaldo de nombres</button><span id="namesInfo" class="muted"></span>
+</header>
+<main id="view"></main>
+<aside id="drawer" hidden>
+ <div id="dh"><b id="dtitle"></b><span id="dmeta" class="muted"></span><span class="spacer"></span><button id="dclose">Cerrar ✕</button></div>
+ <div id="dbody">
+  <div id="dleft"><div id="dtabs"></div><div id="ded"></div>
+   <div id="tl"><input type="range" id="slider" min="0" max="0" value="0"><div id="mk"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span id="tltxt" class="muted" style="flex:1"></span><button id="live" class="primary">En vivo</button></div></div></div>
+  <div id="dright"><h3 style="margin-top:0">Señales de integridad</h3><div id="sig"></div>
+   <h3>Retroalimentación <span class="muted">(la ve el estudiante)</span></h3><div id="cms"></div>
+   <div class="box" style="padding:6px"><div style="display:flex;gap:6px;align-items:center"><span class="muted">Archivo</span><b id="cfile"></b><span class="muted">línea</span><input id="cline" type="number" min="1" value="1" style="width:64px"></div>
+    <textarea id="ctext" rows="3" style="width:100%;margin-top:6px" placeholder="Comentario para el estudiante…"></textarea>
+    <button id="csend" class="primary" style="margin-top:6px">Enviar comentario</button></div></div>
+ </div>
+</aside>
+<script src="../vendor/monaco/vs/loader.js"></script>
+<script type="module" src="admin.js?v=__V__"></script>
+</body></html>
