@@ -41,7 +41,10 @@ node ..\serve.mjs bin\Release\net10.0\publish\wwwroot 8123   # abrir http://loca
    **Verificado (2026-12-16)** en Edge real contra un servidor sin cabeceras (`node serve.mjs <carpeta> 8124 --plain`):
    la página queda aislada y el flujo completo (arranque, compilar, `ReadLine`) funciona.
    **No funciona en el navegador integrado de la app Claude** (bloquea service workers), sólo en navegadores normales.
-   Sigue **sin verificar en GitHub Pages real** (subruta del repositorio, compresión, primera visita).
+   **Verificado también en GitHub Pages real (2026-12-16)**: https://juanros1984.github.io/plataforma-codigo-prog2/
+   Edge real, perfil nuevo (carga en frío): aislado ✔, runtime listo en ~4,5 s + ~1,6 s de referencias,
+   primer compilado ~2,4 s, `ReadLine` y salida correctos (`Doble: 42`). Pages no envía COOP/COEP; comprime con gzip
+   (Microsoft.CodeAnalysis.CSharp.dll: 7,1 MB -> 2,5 MB). Despliegue por GitHub Actions (`.github/workflows/pages.yml`).
 2. **`await` en el programa del estudiante**: el compilador genera un `<Main>` sincrónico que bloquea y
    falla en WASM ("Cannot wait on monitors"). Se resuelve invocando el método asíncrono real
    (`<Main>$` / `Main`) y esperándolo con `await` (ver `Host.Run`).
