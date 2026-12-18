@@ -144,7 +144,8 @@ async function drawStudentTable(v, showKey) {
   v.querySelector('#stt')?.remove();
   const list = await ds.listStudents(S.section); S.students = list; order = new Map(list.map((s, i) => [s.code, i + 1]));
   const q = h('input', { type: 'search', placeholder: 'Buscar por nombre, matrícula o código…', style: 'width:260px' });
-  const sum = h('span'), body = h('tbody'), box = h('div', { id: 'stt', class: 'box' });
+  const sum = h('span'), body = h('tbody'), box = h('div', { id: 'stt', class: 'box' }), errBox = h('div', { class: 'bad', style: 'margin:4px 0;min-height:1px' });
+  const attempt = async (what, fn) => { errBox.textContent = ''; try { await fn(); } catch (e) { console.error(what, e); errBox.textContent = `${what} falló: ${e.message}. Recarga la página para ver el estado real.`; } };
   const nameFile = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) { Names.loadCSV(await f.text()); drawStudentTable(v, showKey); } } });
   const withName = () => list.filter((s) => Names.map[s.code]).length;
   const summary = () => { const n = withName(); sum.replaceChildren(h('b', {}, `${list.length} inscritos`), ' · ', h('span', { class: 'ok' }, `${n} con nombre`), ' · ', h('span', { class: n < list.length ? 'bad' : '' }, `${list.length - n} sin nombre`)); };
@@ -155,12 +156,12 @@ async function drawStudentTable(v, showKey) {
       const inp = h('input', { value: Names.map[s.code] ?? '', placeholder: 'Sin nombre: escríbelo aquí', style: 'width:100%', onchange: () => { Names.assign(s.code, inp.value); summary(); } });
       const mi = h('input', { value: Mats.map[s.code] ?? '', placeholder: 'Matrícula', style: 'width:120px', onchange: () => Mats.assign(s.code, mi.value) });
       return h('tr', {}, h('td', { style: 'min-width:260px' }, inp), h('td', {}, mi), h('td', {}, h('code', { class: 'k' }, s.code)), h('td', {}, s.active ? h('span', { class: 'ok' }, 'activo') : h('span', { class: 'bad' }, 'inactivo')),
-        h('td', {}, h('button', { onclick: async () => { const k = await ds.resetKey(S.section, s.code); showKey(s.code, k.accessKey, Names.map[s.code] ?? s.code); } }, 'Nueva clave'), ' ',
-          h('button', { onclick: async () => { await ds.setActive(S.section, s.code, !s.active); drawStudentTable(v, showKey); } }, s.active ? 'Desactivar' : 'Activar')));
+        h('td', {}, h('button', { onclick: () => attempt('Nueva clave', async () => { const k = await ds.resetKey(S.section, s.code); showKey(s.code, k.accessKey, Names.map[s.code] ?? s.code); }) }, 'Nueva clave'), ' ',
+          h('button', { onclick: () => attempt(s.active ? 'Desactivar' : 'Activar', async () => { await ds.setActive(S.section, s.code, !s.active); await drawStudentTable(v, showKey); }) }, s.active ? 'Desactivar' : 'Activar')));
     }));
   };
   q.oninput = rows; summary(); rows();
-  box.append(h('div', { class: 'strip', style: 'margin-bottom:6px' }, sum, h('span', { class: 'spacer' }), q,
+  box.append(errBox, h('div', { class: 'strip', style: 'margin-bottom:6px' }, sum, h('span', { class: 'spacer' }), q,
       h('button', { onclick: () => nameFile.click(), title: 'CSV con columnas: codigo,nombre,matricula (matricula opcional)' }, 'Cargar nombres (CSV)'), nameFile,
       h('button', { onclick: () => download('estudiantes-codigos.csv', csvOut([['codigo', 'nombre', 'matricula'], ...list.map((s) => [s.code, Names.map[s.code] ?? '', Mats.map[s.code] ?? ''])])) }, 'Descargar lista de códigos')),
     list.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Nombre (solo en este navegador)'), h('th', {}, 'Matrícula (solo aquí)'), h('th', {}, 'Código'), h('th', {}, 'Estado'), h('th', {}))), body)
