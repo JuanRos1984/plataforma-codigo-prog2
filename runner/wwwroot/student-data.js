@@ -70,4 +70,24 @@ export class SimSource {
   }
 }
 
-export const source = new SimSource();
+// ---------- fuente real: Supabase (solo funciones SQL; ninguna tabla es accesible con la clave pública) ----------
+export class SupabaseSource {
+  label = '';
+  constructor(url, key) { this.url = url.replace(/\/+$/, ''); this.key = key; }
+  async _rpc(name, args) {
+    const r = await fetch(`${this.url}/rest/v1/rpc/${name}`, { method: 'POST', headers: { apikey: this.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+    const text = await r.text(); let j = null; try { j = text ? JSON.parse(text) : null; } catch { /* respuesta no JSON */ }
+    if (!r.ok) throw new Error(j?.message || `error ${r.status}`);
+    return j;
+  }
+  login(code, key) { return this._rpc('student_login', { p_code: code, p_key: key }); }
+  load(token) { return this._rpc('student_load', { p_token: token }); }
+  async save(token, { files, events = [], run = null }) { await this._rpc('student_save', { p_token: token, p_files: files, p_events: events, p_run: run }); }
+  async ping(token) { await this._rpc('student_ping', { p_token: token }); }
+  comments(token) { return this._rpc('student_comments', { p_token: token }); }
+  async requestEnrollment(ident) { return this._rpc('request_enrollment', { p_ident: ident }); }
+}
+
+import { CONFIG } from './config.js';
+export const REAL = !!CONFIG.supabaseUrl;
+export const source = REAL ? new SupabaseSource(CONFIG.supabaseUrl, CONFIG.publishableKey) : new SimSource();

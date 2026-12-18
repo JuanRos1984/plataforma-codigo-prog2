@@ -1,4 +1,4 @@
-import { source, DEMO, DEMO_PY } from './student-data.js';
+import { source, REAL, DEMO, DEMO_PY } from './student-data.js';
 const $ = (id) => document.getElementById(id);
 $('isol').textContent = self.crossOriginIsolated ? 'consola real ✔' : 'sin aislamiento ✘';
 
@@ -7,7 +7,7 @@ const SKEY = 'plataforma.sesion.v1';
 async function loginFlow() {
   const saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
   if (saved?.token) { try { return { token: saved.token, info: saved.info, loaded: await source.load(saved.token) }; } catch { localStorage.removeItem(SKEY); } }
-  $('gsim').textContent = source.label + `. Para probar: ${DEMO.code} / ${DEMO.key} (C#) o ${DEMO_PY.code} / ${DEMO_PY.key} (Python).`;
+  if (REAL) $('gsim').textContent = ''; else $('gsim').textContent = source.label + `. Para probar: ${DEMO.code} / ${DEMO.key} (C#) o ${DEMO_PY.code} / ${DEMO_PY.key} (Python).`;
   $('greq').onclick = () => { $('gform').style.display = 'none'; $('greqf').style.display = 'block'; $('gid').focus(); };
   $('gback').onclick = () => { $('greqf').style.display = 'none'; $('gform').style.display = 'block'; };
   $('gsend').onclick = async () => { const r = await source.requestEnrollment($('gid').value); $('greqmsg').style.color = r.ok ? '#7c7' : '#f77'; $('greqmsg').textContent = r.ok ? 'Solicitud enviada. Tu profesor te entregará un código y una clave.' : 'Escribe tu matrícula o correo.'; };
@@ -124,7 +124,9 @@ $('wcode').textContent = 'código ' + session.info.code;
 $('logout').onclick = async () => { await flush(); localStorage.removeItem(SKEY); location.reload(); };
 const savedFiles = session.loaded.files;
 if (savedFiles?.length) { const f = [...savedFiles].sort((a, b) => (b.name === L.main) - (a.name === L.main)); for (const x of f) addFile(x.name, x.text); if (!models.has(L.main)) addFile(L.main, L.starter); }
+else if (session.info.challenge.starter?.length) { for (const x of session.info.challenge.starter) addFile(x.name, x.text); if (!models.has(L.main)) addFile(L.main, L.starter); }
 else addFile(L.main, L.starter);
+if (!session.info.challenge.id) { $('saved').textContent = '⚠ sin desafío activo: lo que escribas no se guarda'; $('saved').style.color = '#e90'; }
 show([...models.keys()][0]);
 log('SESION-INICIADA');
 
@@ -132,9 +134,12 @@ let saveT = null;
 const snapFiles = () => [...models].map(([name, m]) => ({ name, text: m.model.getValue() }));
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(() => flush(), 3000); }
 async function flush(run = null) {
-  clearTimeout(saveT); const n = tele.length; const events = tele.slice(sentIdx, n).filter((e) => e.kind !== 'EJECUTAR').map(({ t, kind, extra }) => ({ t, kind, extra }));
+  clearTimeout(saveT); if (!session.info.challenge.id) return; const n = tele.length; const events = tele.slice(sentIdx, n).filter((e) => e.kind !== 'EJECUTAR').map(({ t, kind, extra }) => ({ t, kind, extra }));
   try { await source.save(token, { files: snapFiles(), events, run }); sentIdx = n; $('saved').textContent = '✔ guardado ' + new Date().toLocaleTimeString(); $('saved').style.color = '#6a6'; }
-  catch { $('saved').textContent = '⚠ sin guardar; reintentando…'; $('saved').style.color = '#e90'; scheduleSave(); }
+  catch (e) {
+    if (/sesion_invalida/.test(String(e.message))) { localStorage.removeItem(SKEY); alert('Tu sesión ya no es válida (clave cambiada o acceso desactivado). Vuelve a entrar.'); location.reload(); return; }
+    $('saved').textContent = '⚠ sin guardar; reintentando…'; $('saved').style.color = '#e90'; scheduleSave();
+  }
 }
 setInterval(() => source.ping(token).catch(() => {}), 20000);
 window.addEventListener('pagehide', () => { flush(); });

@@ -1,5 +1,7 @@
-import { DemoSource } from './data.js?v=__V__';
-const ds = new DemoSource();                       // ← aquí se cambiará por la fuente real (Supabase)
+import { DemoSource, SupabaseSource } from './data.js?v=__V__';
+import { CONFIG } from '../config.js?v=__V__';
+const REAL = !!CONFIG.supabaseUrl;
+const ds = REAL ? new SupabaseSource(CONFIG.supabaseUrl, CONFIG.publishableKey) : new DemoSource();
 const $ = (id) => document.getElementById(id);
 const T = { ONLINE_MS: 90_000, TYPING_MS: 15_000, IDLE_MS: 180_000, STUCK_ERRORS: 4, POLL_MS: 5000 };
 
@@ -273,5 +275,26 @@ $('loadNames').onclick = () => $('namesFile').click();
 $('namesFile').onchange = async (e) => { const f = e.target.files[0]; if (f) { Names.loadCSV(await f.text()); render(); } e.target.value = ''; };
 $('saveNames').onclick = () => download('respaldo-nombres.csv', Names.toCSV());
 
-S.courses = await ds.listCourses(); S.course = S.courses[0].id; fill($('course'), S.courses, S.course); info(); nav(); await loadCourse();
+// ---------- acceso del profesor (solo con fuente real) ----------
+const badge = document.querySelector('.demo');
+if (REAL) {
+  badge.textContent = 'CONECTADO'; badge.style.background = '#2ea043'; badge.style.color = '#fff'; badge.title = 'Datos reales (Supabase)';
+  const out = document.createElement('button'); out.textContent = 'Cerrar sesión'; out.onclick = () => ds.logout(); $('saveNames').after(out);
+  if (!ds.signedIn) {
+    $('gate').style.display = 'flex';
+    await new Promise((resolve) => {
+      const go = async () => { $('gerr').textContent = ''; $('gin').disabled = true; let r; try { r = await ds.login($('gmail').value.trim(), $('gpass').value); } catch (e) { r = { ok: false, reason: 'Error inesperado: ' + e.message }; } finally { $('gin').disabled = false; } if (!r.ok) { $('gerr').textContent = r.reason; return; } $('gpass').value = ''; resolve(); };
+      $('gin').onclick = go; $('gpass').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    });
+    $('gate').style.display = 'none';
+  }
+} else { $('gate').remove(); }
+try { S.courses = await ds.listCourses(); }
+catch (e) {
+  const msg = 'No se pudieron cargar los cursos: ' + e.message;
+  if (REAL) { $('gate').style.display = 'flex'; $('gerr').textContent = msg + ' (si dice "permission denied", falta ejecutar supabase/patch_01_permisos.sql)'; $('gin').onclick = () => ds.logout(); $('gin').textContent = 'Cerrar sesión e intentar de nuevo'; }
+  throw e;
+}
+if (!S.courses.length) { $('view').textContent = 'No hay cursos. Revisa que el esquema SQL se ejecutó y que tu usuario está registrado como profesor.'; throw new Error('sin cursos'); }
+S.course = S.courses[0].id; fill($('course'), S.courses, S.course); info(); nav(); await loadCourse();
 setInterval(poll, T.POLL_MS);

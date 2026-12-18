@@ -169,3 +169,88 @@ export class DemoSource {
   async resetKey(sectionId, code) { const s = this.students.find((x) => x.code === code); s.key = this._key(); return { accessKey: s.key }; }
   async setActive(sectionId, code, active) { this.students.find((x) => x.code === code).active = active; }
 }
+
+// ============================================================================
+// Fuente real (Supabase). Mismo contrato que DemoSource.
+// Profesor: inicia sesión con Supabase Auth (correo + contraseña); el token se renueva solo.
+// ============================================================================
+const SESSION_KEY = 'plataforma.profesor.sesion.v1';
+const isoLocal = (iso) => { if (!iso) return ''; const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+export class SupabaseSource {
+  constructor(url, key) { this.url = url.replace(/\/+$/, ''); this.key = key; this.sess = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }
+  get signedIn() { return !!this.sess?.refresh_token; }
+  _store(j) { this.sess = { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in - 60) * 1000 }; localStorage.setItem(SESSION_KEY, JSON.stringify(this.sess)); }
+  async login(email, password) {
+    let r, j;
+    try {
+      r = await fetch(`${this.url}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: this.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) { return { ok: false, reason: 'No se pudo conectar con el servidor (' + (e.message || 'red') + ').' }; }
+    if (!r.ok) {
+      const c = j.error_code || j.error || '';
+      if (c === 'invalid_credentials') return { ok: false, reason: 'Correo o contraseña incorrectos (o el usuario no existe en este proyecto).' };
+      if (c === 'email_not_confirmed') return { ok: false, reason: 'El correo aún no está confirmado. En Supabase: Authentication → Users → tu usuario → confirmar.' };
+      return { ok: false, reason: `No se pudo iniciar sesión: ${j.msg || j.error_description || 'error'} [${c || r.status}]` };
+    }
+    this._store(j);
+    try {
+      const t = await this._call('GET', '/rest/v1/teachers?select=user_id');       // ¿está registrado como profesor?
+      if (!Array.isArray(t) || !t.length) { this.logout(false); return { ok: false, reason: 'La contraseña es correcta, pero esta cuenta no está registrada como profesor (falta ejecutar el insert en la tabla teachers).' }; }
+    } catch (e) { this.logout(false); return { ok: false, reason: 'Entraste, pero falló la consulta de profesor: ' + e.message + '. ¿Se ejecutó todo el schema.sql?' }; }
+    return { ok: true };
+  }
+  logout(reload = true) { localStorage.removeItem(SESSION_KEY); this.sess = null; if (reload) location.reload(); }
+  async _token() {
+    if (!this.sess) throw new Error('sin_sesion');
+    if (Date.now() < this.sess.expires_at) return this.sess.access_token;
+    const r = await fetch(`${this.url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: this.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: this.sess.refresh_token }) });
+    if (!r.ok) { this.logout(false); throw new Error('sesion_expirada'); }
+    this._store(await r.json()); return this.sess.access_token;
+  }
+  async _call(method, path, body, extra = {}) {
+    const r = await fetch(this.url + path, { method, headers: { apikey: this.key, Authorization: 'Bearer ' + await this._token(), 'Content-Type': 'application/json', ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text(); const j = text ? JSON.parse(text) : null;
+    if (!r.ok) throw new Error(j?.message || `error ${r.status}`);
+    return j;
+  }
+  _rpc(name, args) { return this._call('POST', `/rest/v1/rpc/${name}`, args); }
+  _in(v) { return encodeURIComponent(v); }
+
+  async listCourses() { return this._call('GET', '/rest/v1/courses?select=id,name,language&order=name'); }
+  async listSections(courseId) { return this._call('GET', `/rest/v1/sections?select=id,name&course_id=eq.${this._in(courseId)}&order=name`); }
+  async listChallenges(sectionId) {
+    const rows = await this._call('GET', `/rest/v1/challenges?select=id,title,mode,visible,opens_at,closes_at,sections(courses(language))&section_id=eq.${this._in(sectionId)}&order=created_at`);
+    return rows.map((c) => ({ id: c.id, title: c.title, language: c.sections?.courses?.language ?? 'csharp', mode: c.mode === 'sync' || c.mode === 'sincrónico' ? 'sincrónico' : 'asincrónico', visible: c.visible, opensAt: isoLocal(c.opens_at), closesAt: isoLocal(c.closes_at) }));
+  }
+  async setChallenge(sectionId, id, patch) {
+    const b = {}; if ('mode' in patch) b.mode = patch.mode; if ('visible' in patch) b.visible = patch.visible;
+    if ('opensAt' in patch) b.opens_at = patch.opensAt ? new Date(patch.opensAt).toISOString() : null;
+    if ('closesAt' in patch) b.closes_at = patch.closesAt ? new Date(patch.closesAt).toISOString() : null;
+    await this._call('PATCH', `/rest/v1/challenges?id=eq.${this._in(id)}`, b, { Prefer: 'return=minimal' });
+  }
+  async listStudents(sectionId) { return this._call('GET', `/rest/v1/students?select=code,active&section_id=eq.${this._in(sectionId)}&order=code`); }
+  async live(sectionId, challengeId) { if (!challengeId) return []; return this._rpc('live', { p_section: sectionId, p_challenge: challengeId }); }
+  async getSubmission(sectionId, code, challengeId) {
+    const q = `code=eq.${this._in(code)}&challenge_id=eq.${this._in(challengeId)}`;
+    const [snaps, evs, cms] = await Promise.all([
+      this._call('GET', `/rest/v1/snapshots?select=t,files&${q}&order=t.asc,id.asc`),
+      this._call('GET', `/rest/v1/events?select=t,kind,extra&${q}&order=t.asc,id.asc`),
+      this._call('GET', `/rest/v1/comments?select=id,t,file,line,text&${q}&order=t.asc`)
+    ]);
+    const snapshots = snaps.map((s) => ({ t: Date.parse(s.t), files: s.files }));
+    if (!snapshots.length) snapshots.push({ t: Date.now(), files: [{ name: 'Program.cs', text: '' }] });
+    return { files: snapshots.at(-1).files, snapshots, events: evs.map((e) => ({ t: Date.parse(e.t), kind: e.kind, extra: e.extra })), comments: cms.map((c) => ({ id: c.id, t: Date.parse(c.t), file: c.file, line: c.line, text: c.text })) };
+  }
+  async addComment(sectionId, code, challengeId, c) { await this._call('POST', '/rest/v1/comments', { code, challenge_id: challengeId, file: c.file, line: c.line, text: c.text }, { Prefer: 'return=minimal' }); }
+  async commonErrors(sectionId, challengeId) { if (!challengeId) return []; return this._rpc('common_errors', { p_section: sectionId, p_challenge: challengeId }); }
+  async listRequests(sectionId) { const r = await this._call('GET', '/rest/v1/requests?select=id,ident,requested_at&order=requested_at'); return r.map((x) => ({ id: x.id, ident: x.ident, requestedAt: Date.parse(x.requested_at) })); }
+  async approveRequest(sectionId, id) { return this._rpc('approve_request', { p_id: id, p_section: sectionId }); }
+  async rejectRequest(sectionId, id) { await this._call('DELETE', `/rest/v1/requests?id=eq.${this._in(id)}`, undefined, { Prefer: 'return=minimal' }); }
+  async enrollBulk(sectionId, rows) {       // el servidor solo crea los códigos; la matrícula nunca sale de este navegador
+    const out = await this._rpc('enroll_bulk', { p_section: sectionId, p_count: rows.length });
+    return rows.map((r, i) => ({ ...r, code: out[i].code, accessKey: out[i].accessKey }));
+  }
+  async resetKey(sectionId, code) { return this._rpc('reset_key', { p_code: code }); }
+  async setActive(sectionId, code, active) { await this._rpc('set_active', { p_code: code, p_active: active }); }
+}
