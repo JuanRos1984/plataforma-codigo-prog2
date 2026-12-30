@@ -29,6 +29,7 @@
  #coms{display:none;background:#252526;border:1px solid #0e639c;padding:6px 10px;margin-bottom:6px;max-height:34vh;overflow:auto;font-size:13px}
  .com{border-top:1px solid #3a3a3a;padding:5px 0;cursor:pointer} .com:first-of-type{border-top:none} .com.new{border-left:3px solid #f5a623;padding-left:6px} .com small{color:#999}
  .comline{background:rgba(245,166,35,.18)}
+ #newch{display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);background:#f5a623;color:#000;border:none;border-radius:6px;padding:9px 16px;font-weight:700;cursor:pointer;z-index:6}
  #toast{position:fixed;right:14px;bottom:14px;background:#0e639c;color:#fff;padding:8px 14px;border-radius:6px;display:none;cursor:pointer;z-index:5;font-size:13px}
  #gate{position:fixed;inset:0;background:#1e1e1e;z-index:10;display:flex;align-items:center;justify-content:center;overflow:auto}
  #gate .card{background:#252526;border:1px solid #444;border-radius:8px;padding:22px 26px;width:min(480px,94vw)}
@@ -39,20 +40,20 @@
 <div id="gate"><div class="card">
  <h2>Plataforma de código</h2><div class="muted" id="gsub">Programación · Fundamentos, Programación II</div>
  <div id="gform">
-  <label for="gcode">Tu código personal</label><input type="text" id="gcode" autocomplete="off" spellcheck="false" placeholder="p. ej. 3RZT">
-  <label for="gkey">Tu clave</label><input type="password" id="gkey" autocomplete="off">
-  <div class="tel"><b>Qué registra esta plataforma</b><br>Tu código anónimo, los cambios que haces en tu código, cuándo ejecutas y qué errores aparecen, los intentos de pegar código (están bloqueados) y cuándo estás activo. Tu profesor lo usa para ver tu progreso y darte retroalimentación. <b>No registra tu nombre ni tu matrícula.</b><br><label style="display:flex;gap:8px;align-items:flex-start;color:#ddd;margin:8px 0 0"><input type="checkbox" id="gok" style="margin-top:3px"> Entiendo y acepto este registro para poder usar la plataforma.</label></div>
+  <label for="gmail">Tu correo institucional</label><input type="text" id="gmail" autocomplete="username" spellcheck="false">
+  <label for="gkey">Tu código (el que te envió tu profesor)</label><input type="password" id="gkey" autocomplete="off" placeholder="XXXX-XXXX">
+  <div class="tel"><b>Qué registra esta plataforma</b><br>Los cambios que haces en tu código, cuándo ejecutas y qué errores aparecen, los intentos de pegar código (están bloqueados) y cuándo estás activo. Tu profesor lo usa para ver tu progreso y darte retroalimentación. <b>No guarda tu nombre; de tu correo solo guarda una huella cifrada para reconocerte al entrar.</b><br><label style="display:flex;gap:8px;align-items:flex-start;color:#ddd;margin:8px 0 0"><input type="checkbox" id="gok" style="margin-top:3px"> Entiendo y acepto este registro para poder usar la plataforma.</label></div>
   <button class="b" id="gin" style="width:100%;padding:9px">Entrar</button><div class="err" id="gerr"></div>
   <div class="muted">¿No tienes código? <a id="greq">Solicitar inscripción</a></div>
   <div class="muted" id="gsim" style="margin-top:10px"></div>
  </div>
  <div id="greqf" style="display:none">
-  <label for="gid">Tu matrícula o correo institucional</label><input type="text" id="gid" autocomplete="off">
-  <div class="muted" style="margin-top:6px">Tu profesor la revisa y te entrega un código y una clave. Al aprobarte, la matrícula se descarta del servidor: solo queda el código anónimo.</div>
+  <label for="gid">Tu correo institucional</label><input type="text" id="gid" autocomplete="off">
+  <div class="muted" style="margin-top:6px">Tu profesor la revisa y te envía tu código. Al aprobarte, tu correo se borra del servidor: solo queda su huella cifrada.</div>
   <button class="b" id="gsend" style="width:100%;padding:9px;margin-top:10px">Enviar solicitud</button> <div class="err" id="greqmsg"></div><div class="muted"><a id="gback">← Volver</a></div>
  </div>
 </div></div>
-<div id="toast"></div>
+<div id="toast"></div><button id="newch">Tu profesor activó otro desafío. Clic para abrirlo</button>
 <section>
  <div id="bar"><span id="tabs" style="display:contents"></span><button id="add" title="Nuevo archivo">+</button>
    <input id="newname" placeholder="NombreClase.cs" spellcheck="false" autocomplete="off"><span id="newerr"></span></div>

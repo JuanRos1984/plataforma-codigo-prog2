@@ -2,7 +2,9 @@
 -- Plataforma de código — esquema para Supabase (Postgres)
 --
 -- Cómo se usa: Supabase → SQL Editor → pegar TODO este archivo → Run.
--- Es repetible (create ... if not exists / create or replace).
+-- Instalación nueva: schema.sql → patch_01_permisos.sql → patch_02_correo_y_desafios.sql.
+-- No lo vuelvas a ejecutar sobre una base que ya tiene el parche 02 (reemplazaría
+-- funciones con sus versiones antiguas).
 --
 -- Modelo de acceso:
 --   * Profesor: usuario de Supabase Auth registrado en la tabla `teachers`.

@@ -1,23 +1,24 @@
-import { source, REAL, DEMO, DEMO_PY } from './student-data.js';
+import { source, REAL, DEMO, DEMO_PY } from './student-data.js?v=__V__';
 const $ = (id) => document.getElementById(id);
 $('isol').textContent = self.crossOriginIsolated ? 'consola real ✔' : 'sin aislamiento ✘';
 
-// ---------- acceso (código personal + aviso de telemetría) ----------
+// ---------- acceso (correo + código + aviso de telemetría) ----------
 const SKEY = 'plataforma.sesion.v1';
 async function loginFlow() {
   const saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
-  if (saved?.token) { try { return { token: saved.token, info: saved.info, loaded: await source.load(saved.token) }; } catch { localStorage.removeItem(SKEY); } }
-  if (REAL) $('gsim').textContent = ''; else $('gsim').textContent = source.label + `. Para probar: ${DEMO.code} / ${DEMO.key} (C#) o ${DEMO_PY.code} / ${DEMO_PY.key} (Python).`;
+  if (saved?.token) { try { const loaded = await source.load(saved.token); return { token: saved.token, info: loaded.info ?? saved.info, email: saved.email, loaded }; } catch { localStorage.removeItem(SKEY); } }
+  if (REAL) $('gsim').textContent = ''; else $('gsim').textContent = source.label + `. Para probar: ${DEMO.email} / ${DEMO.code} (C#) o ${DEMO_PY.email} / ${DEMO_PY.code} (Python).`;
   $('greq').onclick = () => { $('gform').style.display = 'none'; $('greqf').style.display = 'block'; $('gid').focus(); };
   $('gback').onclick = () => { $('greqf').style.display = 'none'; $('gform').style.display = 'block'; };
-  $('gsend').onclick = async () => { const r = await source.requestEnrollment($('gid').value); $('greqmsg').style.color = r.ok ? '#7c7' : '#f77'; $('greqmsg').textContent = r.ok ? 'Solicitud enviada. Tu profesor te entregará un código y una clave.' : 'Escribe tu matrícula o correo.'; };
+  $('gsend').onclick = async () => { const r = await source.requestEnrollment($('gid').value); $('greqmsg').style.color = r.ok ? '#7c7' : '#f77'; $('greqmsg').textContent = r.ok ? 'Solicitud enviada. Tu profesor te enviará tu código.' : 'Escribe tu correo institucional completo.'; };
   return new Promise((resolve) => {
     const go = async () => {
       if (!$('gok').checked) { $('gerr').textContent = 'Debes aceptar el registro para continuar.'; return; }
-      const r = await source.login($('gcode').value, $('gkey').value);
+      const email = $('gmail').value.trim().toLowerCase();
+      let r; try { r = await source.login(email, $('gkey').value); } catch (e) { $('gerr').textContent = 'No se pudo conectar: ' + e.message; return; }
       if (!r.ok) { $('gerr').textContent = r.reason; return; }
-      localStorage.setItem(SKEY, JSON.stringify({ token: r.token, info: r.info, acepto: new Date().toISOString() }));
-      resolve({ token: r.token, info: r.info, loaded: await source.load(r.token) });
+      localStorage.setItem(SKEY, JSON.stringify({ token: r.token, info: r.info, email, acepto: new Date().toISOString() }));
+      resolve({ token: r.token, info: r.info, email, loaded: await source.load(r.token) });
     };
     $('gin').onclick = go; $('gkey').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   });
@@ -120,7 +121,7 @@ const session = await sessionP; const { token } = session;
 L = LANGS[session.info.challenge.language] ?? LANGS.csharp; $('newname').placeholder = 'nombre' + L.ext; document.title = TITLE;
 $('gate').style.display = 'none';
 $('etitle').textContent = 'Desafío: ' + session.info.challenge.title; $('etext').textContent = session.info.challenge.statement;
-$('wcode').textContent = 'código ' + session.info.code;
+$('wcode').textContent = session.email ?? session.info.code;
 $('logout').onclick = async () => { await flush(); localStorage.removeItem(SKEY); location.reload(); };
 const savedFiles = session.loaded.files;
 if (savedFiles?.length) { const f = [...savedFiles].sort((a, b) => (b.name === L.main) - (a.name === L.main)); for (const x of f) addFile(x.name, x.text); if (!models.has(L.main)) addFile(L.main, L.starter); }
@@ -135,13 +136,20 @@ const snapFiles = () => [...models].map(([name, m]) => ({ name, text: m.model.ge
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(() => flush(), 3000); }
 async function flush(run = null) {
   clearTimeout(saveT); if (!session.info.challenge.id) return; const n = tele.length; const events = tele.slice(sentIdx, n).filter((e) => e.kind !== 'EJECUTAR').map(({ t, kind, extra }) => ({ t, kind, extra }));
-  try { await source.save(token, { files: snapFiles(), events, run }); sentIdx = n; $('saved').textContent = '✔ guardado ' + new Date().toLocaleTimeString(); $('saved').style.color = '#6a6'; }
+  try { const active = await source.save(token, { challengeId: session.info.challenge.id, files: snapFiles(), events, run }); checkChallenge(active); sentIdx = n; $('saved').textContent = '✔ guardado ' + new Date().toLocaleTimeString(); $('saved').style.color = '#6a6'; }
   catch (e) {
     if (/sesion_invalida/.test(String(e.message))) { localStorage.removeItem(SKEY); alert('Tu sesión ya no es válida (clave cambiada o acceso desactivado). Vuelve a entrar.'); location.reload(); return; }
     $('saved').textContent = '⚠ sin guardar; reintentando…'; $('saved').style.color = '#e90'; scheduleSave();
   }
 }
-setInterval(() => source.ping(token).catch(() => {}), 20000);
+setInterval(() => source.ping(token).then(checkChallenge).catch(() => {}), 20000);
+// el profesor activó otro desafío: se avisa y el estudiante decide cuándo cambiar (su trabajo ya está guardado)
+let changed = false;
+function checkChallenge(activeId) {
+  if (changed || !activeId || activeId === session.info.challenge.id) return;
+  changed = true; $('newch').style.display = 'block';
+}
+$('newch').onclick = async () => { await flush(); location.reload(); };
 window.addEventListener('pagehide', () => { flush(); });
 
 const unread = () => comments.filter((c) => !seen.has(c.id));
@@ -170,6 +178,7 @@ $('cbtn').onclick = () => { const open = $('coms').style.display !== 'block'; if
 $('toast').onclick = () => { $('toast').style.display = 'none'; if ($('coms').style.display !== 'block') $('cbtn').click(); };
 comments = session.loaded.comments; renderComs();
 async function pollComments() {
+  if (changed) return;                                  // los comentarios serían ya del desafío nuevo
   try {
     const fresh = await source.comments(token); const known = new Set(comments.map((c) => c.id)); const added = fresh.filter((c) => !known.has(c.id));
     comments = fresh;

@@ -16,11 +16,14 @@
 //   listRequests(sectionId)                    -> [{id,ident,requestedAt}]   (matrícula/correo solo mientras está pendiente)
 //   approveRequest(sectionId, id)              -> {code,accessKey}           (la matrícula se descarta al aprobar)
 //   rejectRequest(sectionId, id)
-//   enrollBulk(sectionId, rows[{matricula,nombre}]) -> [{matricula,nombre,code,accessKey}]
+//   enrollBulk(sectionId, rows[{correo,...}])  -> mismas filas + {code,accessKey} o {code,exists:true}
+//   setEmail(sectionId, code, correo)          (el servidor solo guarda la huella)
+//   getChallenge(sectionId, challengeId)       -> {title,statement,starter:[{name,text}]|null}
+//   saveChallenge(sectionId, challengeId|null, data) -> challengeId
 //   resetKey(sectionId, code)                  -> {accessKey}
 //   setActive(sectionId, code, active)
 //
-// El servidor nunca recibe nombres: el mapa código→nombre vive en el navegador del profesor.
+// El servidor no guarda nombres ni correos: viven en el navegador del profesor (del correo, solo una huella).
 // ============================================================================
 
 const rngFrom = (seed) => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -118,6 +121,12 @@ export class DemoSource {
     return this.challenges.map((c) => ({ ...c }));
   }
   async setChallenge(sectionId, id, patch) { const c = this.challenges.find((x) => x.id === id); if (c) Object.assign(c, patch); }
+  async getChallenge(sectionId, id) { const c = this.challenges.find((x) => x.id === id); return { title: c?.title ?? '', statement: c?.statement ?? '', starter: c?.starter ?? null }; }
+  async saveChallenge(sectionId, id, data) {
+    if (id) { Object.assign(this.challenges.find((x) => x.id === id), data); return id; }
+    const nid = 'c' + (this.challenges.length + 1); this.challenges.push({ id: nid, language: 'csharp', ...data }); return nid;
+  }
+  async setEmail() {}
   async listStudents(sectionId) { return sectionId === 'p2-s1' ? this.students.map((s) => ({ code: s.code, active: s.active })) : []; }
 
   async live(sectionId, challengeId) {
@@ -247,9 +256,18 @@ export class SupabaseSource {
   async listRequests(sectionId) { const r = await this._call('GET', '/rest/v1/requests?select=id,ident,requested_at&order=requested_at'); return r.map((x) => ({ id: x.id, ident: x.ident, requestedAt: Date.parse(x.requested_at) })); }
   async approveRequest(sectionId, id) { return this._rpc('approve_request', { p_id: id, p_section: sectionId }); }
   async rejectRequest(sectionId, id) { await this._call('DELETE', `/rest/v1/requests?id=eq.${this._in(id)}`, undefined, { Prefer: 'return=minimal' }); }
-  async enrollBulk(sectionId, rows) {       // el servidor solo crea los códigos; la matrícula nunca sale de este navegador
-    const out = await this._rpc('enroll_bulk', { p_section: sectionId, p_count: rows.length });
-    return rows.map((r, i) => ({ ...r, code: out[i].code, accessKey: out[i].accessKey }));
+  async enrollBulk(sectionId, rows) {       // se envía solo el correo (para guardar su huella), nunca el nombre
+    const out = await this._rpc('enroll_bulk', { p_section: sectionId, p_emails: rows.map((r) => r.correo) });
+    return rows.map((r, i) => ({ ...r, ...out[i] }));
+  }
+  async setEmail(sectionId, code, correo) { await this._rpc('set_email', { p_code: code, p_email: correo }); }
+  async getChallenge(sectionId, id) { const r = await this._call('GET', `/rest/v1/challenges?select=title,statement,starter&id=eq.${this._in(id)}`); return r[0]; }
+  async saveChallenge(sectionId, id, data) {
+    const b = { title: data.title, statement: data.statement, starter: data.starter, mode: data.mode, visible: data.visible,
+      opens_at: data.opensAt ? new Date(data.opensAt).toISOString() : null, closes_at: data.closesAt ? new Date(data.closesAt).toISOString() : null };
+    if (id) { await this._call('PATCH', `/rest/v1/challenges?id=eq.${this._in(id)}`, b, { Prefer: 'return=minimal' }); return id; }
+    const nid = 'ch-' + crypto.randomUUID().slice(0, 8);
+    await this._call('POST', '/rest/v1/challenges', { ...b, id: nid, section_id: sectionId }, { Prefer: 'return=minimal' }); return nid;
   }
   async resetKey(sectionId, code) { return this._rpc('reset_key', { p_code: code }); }
   async setActive(sectionId, code, active) { await this._rpc('set_active', { p_code: code, p_active: active }); }

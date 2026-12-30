@@ -42,12 +42,12 @@ const Names = {
   set(code, name) { if (name) { this.map[code] = name; this.save(); } },
   assign(code, name) { name = name.trim(); if (name) this.map[code] = name; else delete this.map[code]; this.save(); },
   loadCSV(text) {
-    let rows = parseCSV(text); if (rows[0] && /^(codigo|código)$/i.test(rows[0][0])) rows = rows.slice(1);
-    let n = 0; for (const [c, name, mat] of rows) { if (!c) continue; const k = c.toUpperCase(); if (name) { this.map[k] = name; n++; } if (mat) Mats.map[k] = mat; } this.save(); Mats.save(); return n;
+    let rows = parseCSV(text); if (rows[0] && /^(codigo|código|id)$/i.test(rows[0][0])) rows = rows.slice(1);
+    let n = 0; for (const [c, name, mat, mail] of rows) { if (!c) continue; const k = c.toUpperCase(); if (name) { this.map[k] = name; n++; } if (mat) Mats.map[k] = mat; if (mail) Mails.map[k] = mail; } this.save(); Mats.save(); Mails.save(); return n;
   },
-  toCSV() { const codes = new Set([...Object.keys(this.map), ...Object.keys(Mats.map)]); return csvOut([['codigo', 'nombre', 'matricula'], ...[...codes].map((c) => [c, this.map[c] ?? '', Mats.map[c] ?? ''])]); }
+  toCSV() { const codes = new Set([...Object.keys(this.map), ...Object.keys(Mats.map), ...Object.keys(Mails.map)]); return csvOut([['id', 'nombre', 'matricula', 'correo'], ...[...codes].map((c) => [c, this.map[c] ?? '', Mats.map[c] ?? '', Mails.map[c] ?? ''])]); }
 };
-// matrícula: igual que el nombre, solo en este navegador (el servidor la descarta al inscribir)
+// matrícula, correo y códigos de acceso: igual que el nombre, solo en este navegador
 const MATS_KEY = 'plataforma.matriculas.v1';
 const Mats = {
   map: JSON.parse(localStorage.getItem(MATS_KEY) || '{}'),
@@ -55,9 +55,23 @@ const Mats = {
   assign(code, m) { m = (m ?? '').trim(); if (m) this.map[code] = m; else delete this.map[code]; this.save(); },
   set(code, m) { if (m) this.assign(code, m); }
 };
+const store = (key) => ({
+  map: JSON.parse(localStorage.getItem(key) || '{}'),
+  save() { localStorage.setItem(key, JSON.stringify(this.map)); },
+  set(id, v) { if (v) this.map[id] = v; else delete this.map[id]; this.save(); },
+  clear() { this.map = {}; this.save(); }
+});
+const Mails = store('plataforma.correos.v1');
+const Keys = store('plataforma.codigos.v1');      // id -> {k: código de acceso, sent: ya se abrió el chat}
+
+// ---------- entrega del código por Teams ----------
+const studentURL = new URL('../', location.href).href;
+const message = (id) => `Hola${Names.map[id] ? ' ' + Names.map[id].split(' ')[0] : ''}. Tu acceso a la plataforma de código:\n${studentURL}\nCorreo: ${Mails.map[id]}\nCódigo: ${Keys.map[id].k}`;
+const teamsURL = (id) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(Mails.map[id])}&message=${encodeURIComponent(message(id))}`;
+async function copy(text, btn) { await navigator.clipboard.writeText(text); const t = btn.textContent; btn.textContent = 'Copiado ✓'; setTimeout(() => { btn.textContent = t; }, 1200); }
 const info = () => { $('namesInfo').textContent = `${Object.keys(Names.map).length} nombres en este navegador`; };
 let order = new Map();                             // código -> n.º (modo proyector)
-const label = (code) => document.body.classList.contains('proj') ? `Estudiante ${order.get(code) ?? '?'}` : (Names.map[code] ?? code);
+const label = (code) => document.body.classList.contains('proj') ? `Estudiante ${order.get(code) ?? '?'}` : (Names.map[code] ?? Mails.map[code] ?? code);
 
 // ---------- estado ----------
 const S = { course: null, section: null, challenge: null, tab: 'live', sort: 'atasco', students: [], live: [], updated: 0, sel: null, courses: [], sections: [], challenges: [] };
@@ -111,75 +125,143 @@ async function poll() {
 // ---------- vista: estudiantes ----------
 async function renderStudents() {
   const v = $('view'); v.replaceChildren(h('h2', {}, 'Estudiantes'));
-  const [students, reqs] = [await ds.listStudents(S.section), await ds.listRequests(S.section)];
-  S.students = students; order = new Map(students.map((s, i) => [s.code, i + 1]));
-  const result = h('div');
-  const countReqs = () => { $('reqh').textContent = `Solicitudes de inscripción (${$('reqh').parentElement.querySelectorAll('tr').length - 1 < 0 ? 0 : $('reqh').parentElement.querySelectorAll('tr').length - 1})`; };
-  const showKey = (code, key, name) => result.replaceChildren(h('div', { class: 'box' }, h('b', {}, 'Entrega esta clave al estudiante: '), h('code', { class: 'k' }, `código ${code}`), ' ', h('code', { class: 'k' }, `clave ${key}`), h('p', { class: 'muted' }, `${name ? name + ' · ' : ''}Se muestra una sola vez; en el servidor solo se guardará su huella.`)));
+  if (document.body.classList.contains('proj')) { v.append(h('p', { class: 'muted' }, 'Oculto en modo proyector: aquí hay nombres, correos y códigos de acceso.')); return; }
+  const reqs = await ds.listRequests(S.section);
+  const msg = h('div');
+  const say = (text, cls = 'ok') => msg.replaceChildren(h('div', { class: 'box ' + cls }, text));
 
-  v.append(h('div', { class: 'box' }, h('h3', { style: 'margin-top:0', id: 'reqh' }, `Solicitudes de inscripción (${reqs.length})`),
-    reqs.length ? h('table', {}, h('tr', {}, h('th', {}, 'Matrícula / correo'), h('th', {}, 'Hace'), h('th', {}, 'Nombre (solo para tu lista local, opcional)'), h('th', {})),
-      reqs.map((r) => { const inp = h('input', { placeholder: 'Nombre completo' });
-        return h('tr', {}, h('td', {}, r.ident), h('td', {}, ago(Date.now() - r.requestedAt)), h('td', {}, inp),
-          h('td', {}, h('button', { class: 'primary', onclick: async (ev) => { const k = await ds.approveRequest(S.section, r.id); Names.set(k.code, inp.value.trim()); Mats.set(k.code, r.ident); showKey(k.code, k.accessKey, inp.value.trim()); ev.target.closest('tr').remove(); countReqs(); await renderStudents2(); } }, 'Aprobar'), ' ',
-            h('button', { class: 'danger', onclick: async (ev) => { await ds.rejectRequest(S.section, r.id); ev.target.closest('tr').remove(); countReqs(); } }, 'Rechazar'))); }))
-      : h('p', { class: 'muted' }, 'No hay solicitudes pendientes.'),
-    h('p', { class: 'muted' }, 'Al aprobar, la matrícula o el correo se descarta del servidor y solo queda el código anónimo.')));
+  const reqRow = (r) => { const inp = h('input', { placeholder: 'Nombre completo' });
+    return h('tr', {}, h('td', {}, r.ident), h('td', {}, ago(Date.now() - r.requestedAt)), h('td', {}, inp),
+      h('td', {}, h('button', { class: 'primary', onclick: async () => {
+        try { const k = await ds.approveRequest(S.section, r.id); Names.set(k.code, inp.value.trim()); Mails.set(k.code, r.ident); Keys.set(k.code, { k: k.accessKey }); await renderStudents(); }
+        catch (e) { say(/ya_inscrito/.test(e.message) ? `${r.ident} ya está inscrito en esta sección.` : 'No se pudo aprobar: ' + e.message, 'bad'); } } }, 'Aprobar'), ' ',
+        h('button', { class: 'danger', onclick: async () => { await ds.rejectRequest(S.section, r.id); await renderStudents(); } }, 'Rechazar'))); };
+  v.append(h('div', { class: 'box' }, h('h3', { style: 'margin-top:0' }, `Solicitudes de inscripción (${reqs.length})`),
+    reqs.length ? h('table', {}, h('tr', {}, h('th', {}, 'Correo'), h('th', {}, 'Hace'), h('th', {}, 'Nombre (opcional)'), h('th', {})), reqs.map(reqRow))
+      : h('p', { class: 'muted' }, 'No hay solicitudes pendientes.')));
 
   const file = h('input', { type: 'file', accept: '.csv,text/csv' });
+  const enroll = async () => {
+    const f = file.files[0]; if (!f) return say('Elige primero el archivo CSV.', 'bad');
+    let rows = parseCSV(await f.text()); if (rows[0] && !rows[0][0].includes('@')) rows = rows.slice(1);
+    const seen = new Set(), bad = [], good = [];
+    for (const [mail = '', nombre = '', matricula = ''] of rows) {
+      const correo = mail.toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) { bad.push(mail); continue; }
+      if (!seen.has(correo)) { seen.add(correo); good.push({ correo, nombre, matricula }); }
+    }
+    if (!good.length) return say('No hay correos válidos. La primera columna debe ser el correo.', 'bad');
+    let out; try { out = await ds.enrollBulk(S.section, good); } catch (e) { return say('No se pudo inscribir: ' + e.message, 'bad'); }
+    for (const o of out) { Names.set(o.code, o.nombre); Mats.set(o.code, o.matricula); Mails.set(o.code, o.correo); if (o.accessKey) Keys.set(o.code, { k: o.accessKey }); }
+    await drawStudentTable(v, say);
+    const n = out.filter((o) => !o.exists).length;
+    say(`${n} inscritos.${out.length - n ? ` ${out.length - n} ya estaban (no cambió su código).` : ''}${bad.length ? ` Filas ignoradas por correo no válido: ${bad.join(', ')}.` : ''} Ahora envía cada código con «Teams».`);
+  };
   v.append(h('div', { class: 'box' }, h('h3', { style: 'margin-top:0' }, 'Inscripción masiva'),
-    h('p', { class: 'muted' }, 'CSV con columnas: ', h('code', { class: 'k' }, 'matricula,nombre'), ' (el nombre es opcional). Los nombres se quedan en este navegador; el servidor solo recibe los códigos.'),
-    file, ' ', h('button', { class: 'primary', onclick: async () => {
-      const f = file.files[0]; if (!f) return; let rows = parseCSV(await f.text()); if (rows[0] && /matr/i.test(rows[0][0])) rows = rows.slice(1);
-      rows = rows.filter((r) => r[0]).map((r) => ({ matricula: r[0], nombre: r[1] ?? '' })); if (!rows.length) return;
-      const out = await ds.enrollBulk(S.section, rows); out.forEach((o) => { Names.set(o.code, o.nombre); Mats.set(o.code, o.matricula); });
-      result.replaceChildren(h('div', { class: 'box' }, h('b', {}, `${out.length} estudiantes inscritos. `),
-        h('button', { class: 'primary', onclick: () => download('entrega-claves.csv', csvOut([['matricula', 'nombre', 'codigo', 'clave'], ...out.map((o) => [o.matricula, o.nombre, o.code, o.accessKey])])) }, 'Descargar entrega (con claves)'),
-        h('p', { class: 'muted' }, 'Las claves se muestran solo ahora. Guarda ese archivo en un lugar seguro y no lo subas a ningún sitio.')));
-      renderStudents2(); } }, 'Inscribir')));
-  v.append(result);
-  await renderStudents2(); async function renderStudents2() { await drawStudentTable(v, showKey); }
+    h('p', { class: 'muted' }, 'CSV con columnas: ', h('code', { class: 'k' }, 'correo,nombre,matricula'), ' (solo el correo es obligatorio).'),
+    file, ' ', h('button', { class: 'primary', onclick: enroll }, 'Inscribir')));
+  v.append(msg);
+  await drawStudentTable(v, say);
 }
-async function drawStudentTable(v, showKey) {
-  v.querySelector('#stt')?.remove();
+async function drawStudentTable(v, say) {
   const list = await ds.listStudents(S.section); S.students = list; order = new Map(list.map((s, i) => [s.code, i + 1]));
-  const q = h('input', { type: 'search', placeholder: 'Buscar por nombre, matrícula o código…', style: 'width:260px' });
-  const sum = h('span'), body = h('tbody'), box = h('div', { id: 'stt', class: 'box' }), errBox = h('div', { class: 'bad', style: 'margin:4px 0;min-height:1px' });
-  const attempt = async (what, fn) => { errBox.textContent = ''; try { await fn(); } catch (e) { console.error(what, e); errBox.textContent = `${what} falló: ${e.message}. Recarga la página para ver el estado real.`; } };
-  const nameFile = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) { Names.loadCSV(await f.text()); drawStudentTable(v, showKey); } } });
-  const withName = () => list.filter((s) => Names.map[s.code]).length;
-  const summary = () => { const n = withName(); sum.replaceChildren(h('b', {}, `${list.length} inscritos`), ' · ', h('span', { class: 'ok' }, `${n} con nombre`), ' · ', h('span', { class: n < list.length ? 'bad' : '' }, `${list.length - n} sin nombre`)); };
+  const q = h('input', { type: 'search', placeholder: 'Buscar por nombre, correo o matrícula…', style: 'width:260px' });
+  const sum = h('span'), body = h('tbody'), box = h('div', { id: 'stt', class: 'box', style: 'max-width:none' });
+  const redraw = () => drawStudentTable(v, say);
+  const attempt = async (what, fn) => { try { await fn(); } catch (e) { console.error(what, e); say(`${what} falló: ${/ya_inscrito/.test(e.message) ? 'ese correo ya está inscrito en esta sección' : e.message}.`, 'bad'); } };
+  const nameFile = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) { Names.loadCSV(await f.text()); redraw(); } } });
+  const pending = () => list.filter((s) => Keys.map[s.code] && !Keys.map[s.code].sent).length;
+  const summary = () => sum.replaceChildren(h('b', {}, `${list.length} inscritos`), ' · ', h('span', { class: pending() ? 'bad' : 'ok' }, `${pending()} códigos sin enviar`));
+  const row = (s) => {
+    const id = s.code, mail = Mails.map[id], key = Keys.map[id];
+    const inp = h('input', { value: Names.map[id] ?? '', placeholder: 'Nombre', style: 'width:170px', onchange: () => Names.assign(id, inp.value) });
+    const em = h('input', { value: mail ?? '', placeholder: 'Correo institucional', style: 'width:220px', onchange: () => attempt('Guardar correo', async () => {
+      const x = em.value.trim().toLowerCase(); if (!x) { em.value = mail ?? ''; return; }
+      await ds.setEmail(S.section, id, x); Mails.set(id, x); await redraw(); }) });
+    const mi = h('input', { value: Mats.map[id] ?? '', placeholder: 'Matrícula', style: 'width:100px', onchange: () => Mats.assign(id, mi.value) });
+    const ready = !!(mail && key);
+    const why = !mail ? 'Falta el correo' : 'No hay código guardado en este navegador: pulsa «Nuevo código»';
+    const send = h('button', { class: ready && !key.sent ? 'primary' : '', disabled: !ready, title: ready ? 'Abre el chat con el mensaje escrito; tú pulsas enviar' : why,
+      onclick: () => { window.open(teamsURL(id), '_blank', 'noopener'); Keys.set(id, { ...key, sent: true }); redraw(); } }, ready && key.sent ? 'Teams ✓' : 'Teams');
+    return h('tr', {}, h('td', {}, inp),
+      h('td', { style: 'white-space:nowrap' }, em, ' ', h('button', { disabled: !mail, title: 'Copiar correo', onclick: (e) => copy(mail, e.target) }, 'Copiar')),
+      h('td', {}, mi),
+      h('td', {}, key ? h('code', { class: 'k' }, key.k) : h('span', { class: 'muted' }, '—')),
+      h('td', { style: 'white-space:nowrap' }, send, ' ', h('button', { disabled: !ready, onclick: (e) => copy(message(id), e.target) }, 'Copiar mensaje'), ' ',
+        h('button', { title: 'Genera otro código e invalida el anterior', onclick: () => { if (key && !confirm('El código anterior dejará de funcionar. ¿Generar otro?')) return; attempt('Nuevo código', async () => { const k = await ds.resetKey(S.section, id); Keys.set(id, { k: k.accessKey }); await redraw(); }); } }, 'Nuevo código')),
+      h('td', {}, h('button', { onclick: () => attempt(s.active ? 'Desactivar' : 'Activar', async () => { await ds.setActive(S.section, id, !s.active); await redraw(); }) }, s.active ? 'Desactivar' : 'Activar'), s.active ? '' : h('span', { class: 'bad' }, ' inactivo')));
+  };
   const rows = () => {
     const t = q.value.trim().toLowerCase();
-    const sorted = [...list].sort((a, b) => (Names.map[a.code] ? 0 : 1) - (Names.map[b.code] ? 0 : 1) || (Names.map[a.code] ?? a.code).localeCompare(Names.map[b.code] ?? b.code));
-    body.replaceChildren(...sorted.filter((s) => !t || s.code.toLowerCase().includes(t) || (Names.map[s.code] ?? '').toLowerCase().includes(t) || (Mats.map[s.code] ?? '').toLowerCase().includes(t)).map((s) => {
-      const inp = h('input', { value: Names.map[s.code] ?? '', placeholder: 'Sin nombre: escríbelo aquí', style: 'width:100%', onchange: () => { Names.assign(s.code, inp.value); summary(); } });
-      const mi = h('input', { value: Mats.map[s.code] ?? '', placeholder: 'Matrícula', style: 'width:120px', onchange: () => Mats.assign(s.code, mi.value) });
-      return h('tr', {}, h('td', { style: 'min-width:260px' }, inp), h('td', {}, mi), h('td', {}, h('code', { class: 'k' }, s.code)), h('td', {}, s.active ? h('span', { class: 'ok' }, 'activo') : h('span', { class: 'bad' }, 'inactivo')),
-        h('td', {}, h('button', { onclick: () => attempt('Nueva clave', async () => { const k = await ds.resetKey(S.section, s.code); showKey(s.code, k.accessKey, Names.map[s.code] ?? s.code); }) }, 'Nueva clave'), ' ',
-          h('button', { onclick: () => attempt(s.active ? 'Desactivar' : 'Activar', async () => { await ds.setActive(S.section, s.code, !s.active); await drawStudentTable(v, showKey); }) }, s.active ? 'Desactivar' : 'Activar')));
-    }));
+    const has = (s) => [s.code, Names.map[s.code], Mails.map[s.code], Mats.map[s.code]].some((x) => (x ?? '').toLowerCase().includes(t));
+    body.replaceChildren(...[...list].sort((a, b) => (Names.map[a.code] ?? Mails.map[a.code] ?? a.code).localeCompare(Names.map[b.code] ?? Mails.map[b.code] ?? b.code)).filter((s) => !t || has(s)).map(row));
   };
   q.oninput = rows; summary(); rows();
-  box.append(errBox, h('div', { class: 'strip', style: 'margin-bottom:6px' }, sum, h('span', { class: 'spacer' }), q,
-      h('button', { onclick: () => nameFile.click(), title: 'CSV con columnas: codigo,nombre,matricula (matricula opcional)' }, 'Cargar nombres (CSV)'), nameFile,
-      h('button', { onclick: () => download('estudiantes-codigos.csv', csvOut([['codigo', 'nombre', 'matricula'], ...list.map((s) => [s.code, Names.map[s.code] ?? '', Mats.map[s.code] ?? ''])])) }, 'Descargar lista de códigos')),
-    list.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Nombre (solo en este navegador)'), h('th', {}, 'Matrícula (solo aquí)'), h('th', {}, 'Código'), h('th', {}, 'Estado'), h('th', {}))), body)
+  box.append(h('div', { class: 'strip', style: 'margin-bottom:6px' }, sum, h('span', { class: 'spacer' }), q,
+      h('button', { onclick: () => nameFile.click(), title: 'El archivo de «Respaldo de nombres»' }, 'Cargar respaldo'), nameFile,
+      h('button', { onclick: () => { if (confirm('Se borran de este navegador los códigos guardados. Los estudiantes pueden seguir entrando; para reenviar uno habrá que generar otro.')) { Keys.clear(); redraw(); } } }, 'Borrar códigos guardados')),
+    list.length ? h('table', { style: 'max-width:none' }, h('thead', {}, h('tr', {}, ['Nombre', 'Correo', 'Matrícula', 'Código', 'Enviar', 'Estado'].map((x) => h('th', {}, x)))), body)
       : h('p', { class: 'muted' }, 'No hay estudiantes inscritos en esta sección.'),
-    h('p', { class: 'muted' }, 'Nombres y matrículas se guardan únicamente en este navegador, nunca en el servidor. Escribe o corrige uno y se guarda al salir del campo; después aparece en la vista en vivo y en el detalle.'));
+    h('p', { class: 'muted' }, 'Nombre, correo, matrícula y códigos se guardan solo en este navegador (el servidor guarda huellas). En otra computadora no los verás.'));
+  v.querySelector('#stt')?.remove();
   v.append(box);
 }
 
 // ---------- vista: desafíos ----------
+// lo que ve el estudiante: el visible y dentro de fechas creado más recientemente (la lista viene por fecha de creación)
+const activeId = () => S.challenges.filter((c) => c.visible && (!c.opensAt || new Date(c.opensAt) <= new Date()) && (!c.closesAt || new Date(c.closesAt) >= new Date())).at(-1)?.id;
+async function reloadChallenges(keep) {
+  S.challenges = await ds.listChallenges(S.section); S.challenge = keep ?? S.challenge ?? S.challenges[0]?.id; fill($('challenge'), S.challenges, S.challenge);
+}
 function renderChallenges() {
   const v = $('view'); v.replaceChildren(h('h2', {}, 'Desafíos de la sección'));
-  v.append(h('table', {}, h('tr', {}, ['Título', 'Lenguaje', 'Modo', 'Visible', 'Abre', 'Cierra', ''].map((x) => h('th', {}, x))),
-    S.challenges.map((c) => { const mode = h('select', {}, ['sincrónico', 'asincrónico'].map((m) => h('option', { value: m, selected: c.mode === m }, m)));
-      const vis = h('input', { type: 'checkbox', checked: c.visible }), o = h('input', { type: 'datetime-local', value: c.opensAt }), cl = h('input', { type: 'datetime-local', value: c.closesAt });
-      const ok = h('span', { class: 'ok' });
-      return h('tr', {}, h('td', {}, c.title), h('td', {}, c.language === 'python' ? 'Python' : 'C#'), h('td', {}, mode), h('td', {}, vis), h('td', {}, o), h('td', {}, cl),
-        h('td', {}, h('button', { class: 'primary', onclick: async () => { await ds.setChallenge(S.section, c.id, { mode: mode.value, visible: vis.checked, opensAt: o.value, closesAt: cl.value }); S.challenges = await ds.listChallenges(S.section); ok.textContent = ' guardado ✓'; } }, 'Guardar'), ok)); })),
-    h('p', { class: 'muted' }, 'El enunciado y el código inicial de cada desafío viven como archivos en el repositorio; aquí solo controlas cuándo se publican y cómo se usan.'));
+  v.append(h('p', {}, h('button', { class: 'primary', onclick: () => editChallenge(null) }, '+ Nuevo desafío')));
+  const active = activeId();
+  if (!S.challenges.length) { v.append(h('p', { class: 'muted' }, 'Todavía no hay desafíos en esta sección.')); return; }
+  v.append(h('table', {}, h('tr', {}, ['Título', 'Modo', 'Visible', 'Abre', 'Cierra', ''].map((x) => h('th', {}, x))),
+    S.challenges.map((c) => h('tr', {}, h('td', {}, c.title, c.id === active ? h('span', { class: 'ok' }, ' · lo ven ahora') : ''), h('td', {}, c.mode),
+      h('td', {}, c.visible ? 'sí' : 'no'), h('td', {}, c.opensAt.replace('T', ' ')), h('td', {}, c.closesAt.replace('T', ' ')),
+      h('td', { style: 'white-space:nowrap' }, h('button', { onclick: () => editChallenge(c) }, 'Editar'), ' ',
+        h('button', { onclick: async () => { await ds.setChallenge(S.section, c.id, { visible: !c.visible }); await reloadChallenges(); renderChallenges(); } }, c.visible ? 'Ocultar' : 'Publicar'))))),
+    h('p', { class: 'muted' }, 'Si hay varios publicados, los estudiantes ven el creado más recientemente.'));
+}
+async function editChallenge(c) {
+  const python = S.courses.find((x) => x.id === S.course)?.language === 'python';
+  const ext = python ? '.py' : '.cs', main = python ? 'main.py' : 'Program.cs';
+  const data = c ? await ds.getChallenge(S.section, c.id) : { title: '', statement: '', starter: null };
+  const v = $('view'), err = h('p', { class: 'bad' });
+  const title = h('input', { value: data.title, style: 'width:100%', maxlength: 120 });
+  const statement = h('textarea', { rows: 10, style: 'width:100%', value: data.statement }); statement.value = data.statement;
+  const mode = h('select', {}, ['sincrónico', 'asincrónico'].map((m) => h('option', { value: m, selected: c?.mode === m }, m)));
+  const vis = h('input', { type: 'checkbox', checked: !!c?.visible });
+  const opens = h('input', { type: 'datetime-local', value: c?.opensAt ?? '' }), closes = h('input', { type: 'datetime-local', value: c?.closesAt ?? '' });
+  const files = h('div');
+  const addStarter = (name = '', text = '') => {
+    const n = h('input', { value: name, placeholder: (files.children.length ? 'NombreClase' + ext : main), style: 'width:220px' });
+    const t = h('textarea', { rows: 6, spellcheck: 'false', style: 'width:100%;font-family:Consolas,monospace' }); t.value = text;
+    const box = h('div', { style: 'margin-bottom:8px' }, n, ' ', h('button', { onclick: () => box.remove() }, 'Quitar'), t);
+    files.append(box);
+  };
+  for (const f of data.starter ?? []) addStarter(f.name, f.text);
+  const save = async () => {
+    err.textContent = '';
+    const starter = [...files.children].map((b) => ({ name: b.querySelector('input').value.trim(), text: b.querySelector('textarea').value }));
+    const re = new RegExp(`^[A-Za-z_][A-Za-z0-9_]*\\${ext}$`);
+    const wrong = starter.find((f) => !re.test(f.name));
+    if (!title.value.trim()) return void (err.textContent = 'Falta el título.');
+    if (wrong) return void (err.textContent = `Nombre de archivo no válido: «${wrong.name}». Usa letras, números y _, terminado en ${ext}.`);
+    if (new Set(starter.map((f) => f.name.toLowerCase())).size !== starter.length) return void (err.textContent = 'Hay dos archivos con el mismo nombre.');
+    if (opens.value && closes.value && opens.value >= closes.value) return void (err.textContent = 'La fecha de cierre debe ser posterior a la de apertura.');
+    try {
+      const id = await ds.saveChallenge(S.section, c?.id ?? null, { title: title.value.trim(), statement: statement.value, starter: starter.length ? starter : null, mode: mode.value, visible: vis.checked, opensAt: opens.value, closesAt: closes.value });
+      await reloadChallenges(id); renderChallenges();
+    } catch (e) { err.textContent = 'No se pudo guardar: ' + e.message; }
+  };
+  v.replaceChildren(h('h2', {}, c ? 'Editar desafío' : 'Nuevo desafío'), h('div', { class: 'box' },
+    h('label', {}, 'Título', title), h('p', {}), h('label', {}, 'Enunciado (texto simple)', statement),
+    h('h3', {}, 'Archivos iniciales (opcional)'), h('p', { class: 'muted' }, `Código con el que arranca el estudiante. El archivo principal es ${main}. Quien ya empezó conserva su trabajo.`),
+    files, h('button', { onclick: () => addStarter() }, '+ Archivo'),
+    h('h3', {}, 'Publicación'), h('p', {}, 'Modo ', mode, '  Abre ', opens, '  Cierra ', closes), h('label', {}, vis, ' Visible para los estudiantes'),
+    err, h('p', {}, h('button', { class: 'primary', onclick: save }, 'Guardar'), ' ', h('button', { onclick: renderChallenges }, 'Cancelar'))));
 }
 
 // ---------- vista: errores comunes ----------
